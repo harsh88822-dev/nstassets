@@ -1,11 +1,14 @@
 <?php
 
 use App\Catalog\CatalogRegistry;
+use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\AssetController;
+use App\Http\Controllers\AssetImportController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ReportController;
+use App\Http\Controllers\RmaController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
@@ -21,11 +24,20 @@ Route::prefix('v1')->group(function () {
         Route::put('auth/profile', [AuthController::class, 'updateProfile']);
         Route::put('auth/password', [AuthController::class, 'updatePassword']);
 
-        Route::get('dashboard', DashboardController::class)->middleware('permission:dashboard,view');
+        Route::get('dashboard', [DashboardController::class, 'index'])->middleware('permission:dashboard,view');
+        Route::get('dashboard/search', [DashboardController::class, 'search'])->middleware('permission:dashboard,view');
+        Route::get('dashboard/expiry', [DashboardController::class, 'expiry'])->middleware('permission:dashboard,view');
 
         Route::get('reports', [ReportController::class, 'index'])->middleware('permission:reports,view');
         Route::get('reports/{type}', [ReportController::class, 'show'])->middleware('permission:reports,view');
         Route::get('reports/{type}/export', [ReportController::class, 'export'])->middleware('permission:reports,export');
+
+        Route::get('activity', [ActivityController::class, 'index'])->middleware('permission:activity,view');
+
+        Route::get('rmas', [RmaController::class, 'index'])->middleware('permission:rma,view');
+        Route::get('rmas/serials', [RmaController::class, 'serials'])->middleware('permission:rma,view');
+        Route::get('rmas/export', [RmaController::class, 'export'])->middleware('permission:rma,export');
+        Route::post('rmas', [RmaController::class, 'store'])->middleware('permission:rma,create');
 
         Route::get('roles', [RoleController::class, 'index'])->middleware('permission:users,view');
 
@@ -37,6 +49,8 @@ Route::prefix('v1')->group(function () {
 
         Route::get('assets', [AssetController::class, 'index'])->middleware('permission:assets,view');
         Route::get('assets/assignees', [AssetController::class, 'assignees'])->middleware('permission:assets,view');
+        Route::get('assets/import/template', [AssetImportController::class, 'template'])->middleware('permission:assets,create');
+        Route::post('assets/import', [AssetImportController::class, 'store'])->middleware('permission:assets,create');
         Route::post('assets/reserve', [AssetController::class, 'reserve'])->middleware('permission:assets,create');
         Route::get('assets/by-code/{code}', [AssetController::class, 'showByCode'])->middleware('permission:assets,view');
         Route::post('assets', [AssetController::class, 'store'])->middleware('permission:assets,create');

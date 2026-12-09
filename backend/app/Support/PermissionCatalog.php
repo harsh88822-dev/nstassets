@@ -25,6 +25,7 @@ class PermissionCatalog
         'warranties',
         'maintenance',
         'imports',
+        'rma',
         'reports',
         'users',
         'roles',

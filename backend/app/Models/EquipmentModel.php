@@ -3,13 +3,14 @@
 namespace App\Models;
 
 use App\Models\Concerns\PresentsCatalog;
+use App\Models\Concerns\TracksActor;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class EquipmentModel extends Model
 {
-    use PresentsCatalog, SoftDeletes;
+    use PresentsCatalog, SoftDeletes, TracksActor;
 
     protected $table = 'models';
 

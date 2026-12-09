@@ -43,6 +43,23 @@ trait PresentsCatalog
             ] : null;
         }
 
+        if ($this->relationLoaded('creator')) {
+            $data['creator'] = $this->creator ? [
+                'id' => $this->creator->id,
+                'name' => $this->creator->name,
+            ] : null;
+        }
+
+        if ($this->relationLoaded('updater')) {
+            $data['updater'] = $this->updater ? [
+                'id' => $this->updater->id,
+                'name' => $this->updater->name,
+            ] : null;
+        }
+
+        $data['created_at'] = $this->created_at?->toDateTimeString();
+        $data['updated_at'] = $this->updated_at?->toDateTimeString();
+
         return $data;
     }
 }

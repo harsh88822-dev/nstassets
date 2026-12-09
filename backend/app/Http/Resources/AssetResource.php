@@ -30,6 +30,10 @@ class AssetResource extends JsonResource
             'serial_number' => $this->serial_number,
             'serial_duplicate_override' => $this->serial_duplicate_override,
             'serial_override_reason' => $this->serial_override_reason,
+            'rma_replaced' => (bool) $this->rma_replaced,
+            'rma_count' => (int) $this->rma_count,
+            'original_serial_number' => $this->original_serial_number,
+            'rma_date' => $this->rma_date?->toDateString(),
             'warranty_start' => $this->warranty_start?->toDateString(),
             'warranty_end' => $this->warranty_end?->toDateString(),
             'warranty_status' => $this->warrantyStatus(),
@@ -59,6 +63,16 @@ class AssetResource extends JsonResource
                 'id' => $this->assignedUser->id,
                 'name' => $this->assignedUser->name,
             ] : null,
+            'creator' => $this->creator ? [
+                'id' => $this->creator->id,
+                'name' => $this->creator->name,
+            ] : null,
+            'updater' => $this->updater ? [
+                'id' => $this->updater->id,
+                'name' => $this->updater->name,
+            ] : null,
+            'created_at' => $this->created_at?->toDateTimeString(),
+            'updated_at' => $this->updated_at?->toDateTimeString(),
         ];
     }
 

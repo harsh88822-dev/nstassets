@@ -68,7 +68,9 @@ class CatalogController extends Controller
         $definition = $this->definition($request);
         $data = $this->validated($request, $definition, null);
 
-        $record = DB::transaction(function () use ($definition, $data) {
+        $actorId = $request->user()?->id;
+
+        $record = DB::transaction(function () use ($definition, $data, $actorId) {
             if (isset($definition['creating'])) {
                 $data = $definition['creating']($data);
             }
@@ -76,12 +78,16 @@ class CatalogController extends Controller
             /** @var Model $record */
             $record = new $definition['model'];
             $record->fill(collect($data)->only($record->getFillable())->all());
+            if (\Illuminate\Support\Facades\Schema::hasColumn($record->getTable(), 'created_by')) {
+                $record->setAttribute('created_by', $actorId);
+                $record->setAttribute('updated_by', $actorId);
+            }
             $record->save();
 
             return $record;
         });
 
-        $record->load($definition['with']);
+        $record->load(array_values(array_unique([...$definition['with'], 'creator', 'updater'])));
         $this->activity->log('created', $definition['permission'], $record->id, null, $record->catalogArray());
 
         return (new CatalogResource($record))->response()->setStatusCode(201);
@@ -104,8 +110,11 @@ class CatalogController extends Controller
 
         $before = $record->catalogArray();
         $record->fill(collect($data)->only($record->getFillable())->all());
+        if (\Illuminate\Support\Facades\Schema::hasColumn($record->getTable(), 'updated_by')) {
+            $record->setAttribute('updated_by', $request->user()?->id);
+        }
         $record->save();
-        $record->load($definition['with']);
+        $record->load(array_values(array_unique([...$definition['with'], 'creator', 'updater'])));
         $this->activity->log('updated', $definition['permission'], $record->id, $before, $record->catalogArray());
 
         return new CatalogResource($record);
@@ -146,7 +155,7 @@ class CatalogController extends Controller
      */
     private function query(array $definition): Builder
     {
-        return $definition['model']::query()->with($definition['with']);
+        return $definition['model']::query()->with(array_values(array_unique([...$definition['with'], 'creator', 'updater'])));
     }
 
     private function find(Request $request, int $id): Model

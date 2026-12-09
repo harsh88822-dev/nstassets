@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Button, ComboBox, Field, Input, Select } from '@/components/ui'
+import { Button, ComboBox, Field, Input } from '@/components/ui'
 import { api, ensureCsrf } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { formatDate, formatDateTime, looksLikeDateKey, looksLikeDateValue } from '@/lib/utils'
 
 type ReportCard = {
   key: string
@@ -121,6 +122,10 @@ function warrantyLabel(value: string | number | null): string {
 function cellValue(column: ReportColumn, value: string | number | null): string {
   if (column.key === 'warranty_status') return warrantyLabel(value)
   if (value == null || value === '') return '—'
+  if (looksLikeDateKey(column.key) || looksLikeDateValue(value)) {
+    const text = String(value)
+    return text.includes(' ') || text.includes('T') ? formatDateTime(text) : formatDate(text)
+  }
   return String(value)
 }
 
@@ -428,13 +433,19 @@ export function ReportDetailPage() {
           {type === 'warranty' && (
             <>
               <Field label="Warranty" htmlFor="warranty">
-                <Select id="warranty" value={filters.warranty} onChange={(event) => setFilters((current) => ({ ...current, warranty: event.target.value }))}>
-                  <option value="">All</option>
-                  <option value="expired">Expired</option>
-                  <option value="expiring">Expiring</option>
-                  <option value="active">In warranty</option>
-                  <option value="none">No warranty</option>
-                </Select>
+                <ComboBox
+                  id="warranty"
+                  value={filters.warranty}
+                  placeholder="All"
+                  options={[
+                    { id: 'attention', name: 'Expired or expiring' },
+                    { id: 'expired', name: 'Expired' },
+                    { id: 'expiring', name: 'Expiring' },
+                    { id: 'active', name: 'In warranty' },
+                    { id: 'none', name: 'No warranty' },
+                  ]}
+                  onChange={(value) => setFilters((current) => ({ ...current, warranty: value }))}
+                />
               </Field>
               <Field label="Expiring within (days)" htmlFor="days">
                 <Input id="days" type="number" min={1} max={365} value={filters.days} onChange={(event) => setFilters((current) => ({ ...current, days: event.target.value }))} />
@@ -443,13 +454,18 @@ export function ReportDetailPage() {
           )}
           {type === 'exceptions' && (
             <Field label="Exception type" htmlFor="exception">
-              <Select id="exception" value={filters.exception} onChange={(event) => setFilters((current) => ({ ...current, exception: event.target.value }))}>
-                <option value="">All exceptions</option>
-                <option value="missing_warranty">Missing warranty</option>
-                <option value="missing_purchase">Missing purchase date</option>
-                <option value="missing_customer">Missing customer</option>
-                <option value="serial_override">Serial override</option>
-              </Select>
+              <ComboBox
+                id="exception"
+                value={filters.exception}
+                placeholder="All exceptions"
+                options={[
+                  { id: 'missing_warranty', name: 'Missing warranty' },
+                  { id: 'missing_purchase', name: 'Missing purchase date' },
+                  { id: 'missing_customer', name: 'Missing customer' },
+                  { id: 'serial_override', name: 'Serial override' },
+                ]}
+                onChange={(value) => setFilters((current) => ({ ...current, exception: value }))}
+              />
             </Field>
           )}
         </div>

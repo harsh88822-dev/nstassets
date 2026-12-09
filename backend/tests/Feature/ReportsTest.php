@@ -88,6 +88,9 @@ class ReportsTest extends TestCase
         $this->assertSame('expired', $warranty['rows'][0]['warranty_status']);
         $this->assertArrayHasKey('days_remaining', $warranty['rows'][0]);
         $this->assertArrayHasKey('hostname', $warranty['rows'][0]);
+
+        $attention = $this->getJson('/api/v1/reports/warranty?warranty=attention')->assertOk()->json('data');
+        $this->assertCount(2, $attention['rows']);
     }
 
     public function test_csv_export_requires_export_permission(): void

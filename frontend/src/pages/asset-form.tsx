@@ -3,9 +3,12 @@ import type { FormEvent } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import QRCode from 'qrcode'
+import { PageActionBar } from '@/components/action-bar'
+import { DatePicker } from '@/components/date-picker'
 import { Button, ButtonLink, ComboBox, DetailList, Field, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note, Textarea } from '@/components/ui'
 import { ApiError, api, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { formatDate, formatDateTime } from '@/lib/utils'
 
 type Option = { id: number; name: string }
 
@@ -43,6 +46,14 @@ type AssetDetail = {
   contract: Option | null
   assignee: Option | null
   status: Option | null
+  creator: Option | null
+  updater: Option | null
+  created_at: string | null
+  updated_at: string | null
+  rma_replaced?: boolean
+  rma_count?: number
+  original_serial_number?: string | null
+  rma_date?: string | null
 }
 
 type ProductOption = Option & {
@@ -340,13 +351,15 @@ export function AssetFormPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{record?.asset_code ?? 'Asset'}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Saved unit. Use Edit to change it. The asset ID stays the same.</p>
         </header>
-        <div className="mb-4 flex flex-wrap gap-2">
-          <ButtonLink to="/assets" variant="secondary" size="sm">Back to list</ButtonLink>
-          {editable && <ButtonLink to={`/assets/${id}`} size="sm">Edit</ButtonLink>}
-          {can('assets.delete') && (
-            <Button type="button" variant="danger" size="sm" onClick={() => void remove()}>{confirmingDelete ? 'Confirm delete' : 'Delete'}</Button>
-          )}
-        </div>
+        <PageActionBar
+          backTo="/assets"
+          editTo={`/assets/${id}`}
+          canEdit={editable}
+          canDelete={can('assets.delete')}
+          confirmingDelete={confirmingDelete}
+          onDelete={() => void remove()}
+          onCancelDelete={() => setConfirmingDelete(false)}
+        />
         {confirmingDelete && <div className="mb-4"><Note tone="danger">Removing this unit keeps its asset ID reserved. It will not be given to another unit.</Note></div>}
         {!record ? (
           <p className="text-sm text-muted">Loading this asset.</p>
@@ -369,6 +382,9 @@ export function AssetFormPage() {
                   { label: 'Model', value: record.model?.name },
                   { label: 'Product number', value: record.product_number },
                   { label: 'Serial number', value: record.serial_number },
+                  { label: 'RMA', value: record.rma_replaced ? `Yes${record.rma_count ? ` · ${record.rma_count} change${record.rma_count === 1 ? '' : 's'}` : ''}` : 'No' },
+                  { label: 'RMA date', value: formatDate(record.rma_date) },
+                  { label: 'Original serial', value: record.original_serial_number },
                 ]} />
               </FormSection>
             </FormCard>
@@ -394,11 +410,11 @@ export function AssetFormPage() {
             <FormCard>
               <FormSection title="Warranty and purchase">
                 <DetailList items={[
-                  { label: 'Warranty start', value: record.warranty_start },
-                  { label: 'Warranty end', value: record.warranty_end },
+                  { label: 'Warranty start', value: formatDate(record.warranty_start) },
+                  { label: 'Warranty end', value: formatDate(record.warranty_end) },
                   { label: 'Warranty', value: record.warranty_status === 'expired' ? 'Expired' : record.warranty_status === 'expiring' ? 'Expiring' : record.warranty_status === 'active' ? 'In warranty' : 'No warranty' },
-                  { label: 'Purchase date', value: record.purchase_date },
-                  { label: 'Installation date', value: record.installation_date },
+                  { label: 'Purchase date', value: formatDate(record.purchase_date) },
+                  { label: 'Installation date', value: formatDate(record.installation_date) },
                 ]} />
               </FormSection>
             </FormCard>
@@ -409,6 +425,10 @@ export function AssetFormPage() {
                   { label: 'Status', value: record.status?.name },
                   { label: 'Description', value: record.description },
                   { label: 'Remarks', value: record.remarks },
+                  { label: 'Added by', value: record.creator?.name },
+                  { label: 'Added at', value: formatDateTime(record.created_at) },
+                  { label: 'Updated by', value: record.updater?.name },
+                  { label: 'Updated at', value: formatDateTime(record.updated_at) },
                 ]} />
               </FormSection>
             </FormCard>
@@ -443,13 +463,15 @@ export function AssetFormPage() {
           Fill in the details below. The asset ID and product number are assigned for you.
         </p>
       </header>
-      <div className="mb-4 flex flex-wrap gap-2">
-        <ButtonLink to="/assets" variant="secondary" size="sm">Back to list</ButtonLink>
-        {editing && <ButtonLink to={`/assets/${id}?view=1`} variant="secondary" size="sm">View</ButtonLink>}
-        {editing && can('assets.delete') && (
-          <Button type="button" variant="danger" size="sm" onClick={() => void remove()}>{confirmingDelete ? 'Confirm delete' : 'Delete'}</Button>
-        )}
-      </div>
+      <PageActionBar
+        backTo="/assets"
+        viewTo={editing ? `/assets/${id}?view=1` : undefined}
+        canView={editing}
+        canDelete={editing && can('assets.delete')}
+        confirmingDelete={confirmingDelete}
+        onDelete={editing ? () => void remove() : undefined}
+        onCancelDelete={() => setConfirmingDelete(false)}
+      />
       <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
           <FormAlert error={error} />
           <FormCard>
@@ -529,16 +551,16 @@ export function AssetFormPage() {
             <FormSection id="warranty" title="Warranty and purchase" description="Warranty end cannot be before the start. Installation cannot be before the purchase date.">
               <FormGrid>
                 <Field label="Warranty start" htmlFor="warranty_start">
-                  <Input id="warranty_start" type="date" value={warrantyStart} disabled={!editable} onChange={(event) => setWarrantyStart(event.target.value)} />
+                  <DatePicker id="warranty_start" value={warrantyStart} disabled={!editable} onChange={setWarrantyStart} />
                 </Field>
                 <Field label="Warranty end" htmlFor="warranty_end" error={fieldError(error, 'warranty_end')}>
-                  <Input id="warranty_end" type="date" value={warrantyEnd} disabled={!editable} onChange={(event) => setWarrantyEnd(event.target.value)} />
+                  <DatePicker id="warranty_end" value={warrantyEnd} disabled={!editable} onChange={setWarrantyEnd} />
                 </Field>
                 <Field label="Purchase date" htmlFor="purchase_date">
-                  <Input id="purchase_date" type="date" value={purchaseDate} disabled={!editable} onChange={(event) => setPurchaseDate(event.target.value)} />
+                  <DatePicker id="purchase_date" value={purchaseDate} disabled={!editable} onChange={setPurchaseDate} />
                 </Field>
                 <Field label="Installation date" htmlFor="installation_date" error={fieldError(error, 'installation_date')}>
-                  <Input id="installation_date" type="date" value={installationDate} disabled={!editable} onChange={(event) => setInstallationDate(event.target.value)} />
+                  <DatePicker id="installation_date" value={installationDate} disabled={!editable} onChange={setInstallationDate} />
                 </Field>
               </FormGrid>
             </FormSection>

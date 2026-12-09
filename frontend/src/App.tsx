@@ -5,9 +5,12 @@ import { catalogs } from '@/lib/catalogs'
 import { AccountPage } from '@/pages/account-page'
 import { ForgotPasswordPage, LoginPage, ResetPasswordPage } from '@/pages/auth-pages'
 import { DashboardPage } from '@/pages/dashboard-page'
+import { ExpiryPage } from '@/pages/expiry-page'
 import { AssetCodePage, AssetFormPage, AssetsPage } from '@/pages/assets-page'
 import { MasterFormPage, MasterListPage } from '@/pages/master-page'
+import { ActivityPage } from '@/pages/activity-page'
 import { ReportDetailPage, ReportsPage } from '@/pages/reports-page'
+import { RmaPage } from '@/pages/rma-page'
 import { UserFormPage, UsersPage } from '@/pages/users-page'
 import type { ReactNode } from 'react'
 
@@ -39,12 +42,14 @@ export default function App() {
         }
       >
         <Route index element={<DashboardPage />} />
+        <Route path="expiry" element={<ExpiryPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="reports/:type" element={<ReportDetailPage />} />
         <Route path="assets" element={<AssetsPage />} />
         <Route path="assets/new" element={<AssetFormPage />} />
         <Route path="assets/code/:code" element={<AssetCodePage />} />
         <Route path="assets/:id" element={<AssetFormPage />} />
+        <Route path="rma" element={<RmaPage />} />
         {catalogs.map((catalog) => (
           <Route key={catalog.key} path={catalog.key} element={<MasterListPage key={catalog.key} catalog={catalog.key} />} />
         ))}
@@ -54,6 +59,7 @@ export default function App() {
         {catalogs.map((catalog) => (
           <Route key={`${catalog.key}-edit`} path={`${catalog.key}/:id`} element={<MasterFormPage key={`${catalog.key}-edit`} catalog={catalog.key} />} />
         ))}
+        <Route path="activity" element={<ActivityPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="users/new" element={<UserFormPage />} />
         <Route path="users/:id" element={<UserFormPage />} />

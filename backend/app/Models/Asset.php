@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\TracksActor;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,7 +10,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Asset extends Model
 {
-    use SoftDeletes;
+    use SoftDeletes, TracksActor;
 
     protected $fillable = [
         'asset_code',
@@ -29,6 +30,10 @@ class Asset extends Model
         'serial_duplicate_override',
         'serial_override_reason',
         'serial_unique_key',
+        'rma_replaced',
+        'rma_count',
+        'original_serial_number',
+        'rma_date',
         'warranty_start',
         'warranty_end',
         'purchase_date',
@@ -53,6 +58,8 @@ class Asset extends Model
     {
         return [
             'serial_duplicate_override' => 'boolean',
+            'rma_replaced' => 'boolean',
+            'rma_date' => 'date',
             'warranty_start' => 'date',
             'warranty_end' => 'date',
             'purchase_date' => 'date',
@@ -60,6 +67,11 @@ class Asset extends Model
             'last_maintenance_date' => 'date',
             'purchase_cost' => 'decimal:2',
         ];
+    }
+
+    public function rmas(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(AssetRma::class);
     }
 
     public function productType(): BelongsTo

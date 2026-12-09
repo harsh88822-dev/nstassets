@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { RecordList, RowActions, StatusPill } from '@/components/record-list'
-import { Button, ButtonLink, CheckField, DetailList, Field, FieldError, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note, Select } from '@/components/ui'
+import { PageActionBar } from '@/components/action-bar'
+import { inactiveRowClass, RecordList, RowActions, StatusPill } from '@/components/record-list'
+import { Button, CheckField, ComboBox, DetailList, Field, FieldError, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note } from '@/components/ui'
 import { ApiError, api, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import type { AuthUser } from '@/lib/auth'
@@ -90,6 +91,7 @@ export function UsersPage() {
         { key: 'access', label: 'Access', value: (row) => scopes.find((item) => item.value === row.access_scope)?.label ?? row.access_scope },
         { key: 'status', label: 'Status', value: (row) => <StatusPill value={row.is_active ? 'Active' : 'Inactive'} /> },
       ]}
+      rowClassName={(row) => (!row.is_active ? inactiveRowClass : undefined)}
       actions={(row) => (
         <RowActions
           viewTo={`/users/${row.id}?view=1`}
@@ -266,14 +268,17 @@ export function UserFormPage() {
 
   return (
     <FormPage title={viewing ? name || 'User' : editing ? 'Edit user' : 'New user'} description={viewing ? 'Saved account. Use Edit to change the role or access.' : 'Set the account first, then choose what this person can see.'}>
-      <div className="mb-4 flex flex-wrap gap-2">
-        <ButtonLink to="/users" variant="secondary" size="sm">Back to list</ButtonLink>
-        {viewing && can('users.edit') && <ButtonLink to={`/users/${id}`} size="sm">Edit</ButtonLink>}
-        {editing && !viewing && <ButtonLink to={`/users/${id}?view=1`} variant="secondary" size="sm">View</ButtonLink>}
-        {editing && can('users.delete') && actor?.id !== Number(id) && (
-          <Button type="button" variant="danger" size="sm" onClick={() => void remove()}>{confirmingDelete ? 'Confirm delete' : 'Delete'}</Button>
-        )}
-      </div>
+      <PageActionBar
+        backTo="/users"
+        viewTo={editing && !viewing ? `/users/${id}?view=1` : undefined}
+        editTo={viewing && can('users.edit') ? `/users/${id}` : undefined}
+        canView={editing && !viewing}
+        canEdit={viewing && can('users.edit')}
+        canDelete={editing && can('users.delete') && actor?.id !== Number(id)}
+        confirmingDelete={confirmingDelete}
+        onDelete={() => void remove()}
+        onCancelDelete={() => setConfirmingDelete(false)}
+      />
       {confirmingDelete && <div className="mb-4"><Note tone="danger">Deleting this user stops their sign-in. Their history stays in the activity log.</Note></div>}
       {viewing ? (
         <div className="space-y-4">
@@ -329,18 +334,26 @@ export function UserFormPage() {
             <FormSection title="Access" description="A restricted person only sees the locations or projects you tick.">
               <FormGrid>
                 <Field label="Role" htmlFor="role" required error={fieldError(error, 'role_ids')}>
-                  <Select id="role" value={roleId} onChange={(event) => setRoleId(event.target.value)}>
-                    {roles.map((role) => (
-                      <option key={role.id} value={role.id}>{role.name}</option>
-                    ))}
-                  </Select>
+                  <ComboBox
+                    id="role"
+                    value={roleId}
+                    required
+                    allowClear={false}
+                    placeholder="Select a role"
+                    options={roles.map((role) => ({ id: role.id, name: role.name }))}
+                    onChange={setRoleId}
+                  />
                 </Field>
                 <Field label="Access" htmlFor="scope" required>
-                  <Select id="scope" value={scope} onChange={(event) => setScope(event.target.value)}>
-                    {scopes.map((item) => (
-                      <option key={item.value} value={item.value}>{item.label}</option>
-                    ))}
-                  </Select>
+                  <ComboBox
+                    id="scope"
+                    value={scope}
+                    required
+                    allowClear={false}
+                    placeholder="Select access"
+                    options={scopes.map((item) => ({ id: item.value, name: item.label }))}
+                    onChange={setScope}
+                  />
                 </Field>
                 {needsLocations && (
                   <div className="sm:col-span-2">

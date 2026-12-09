@@ -73,7 +73,18 @@ class AuthenticationTest extends TestCase
             ->assertJsonPath('total', 0)
             ->assertJsonPath('statuses', [])
             ->assertJsonPath('recent', [])
+            ->assertJsonPath('expiry', [])
             ->assertJsonMissingPath('projects');
+
+        $this->getJson('/api/v1/dashboard/expiry')
+            ->assertOk()
+            ->assertJsonPath('data', [])
+            ->assertJsonPath('summary.expired', 0);
+
+        $this->getJson('/api/v1/dashboard/search?q=ab')
+            ->assertOk()
+            ->assertJsonPath('data.total', 0)
+            ->assertJsonPath('data.groups', []);
 
         $this->getJson('/api/v1/users')->assertForbidden();
     }

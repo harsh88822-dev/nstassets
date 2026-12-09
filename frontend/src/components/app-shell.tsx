@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   BarChart3,
   Boxes,
   Building2,
@@ -13,8 +14,10 @@ import {
   Menu,
   Moon,
   Factory,
+  History,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   Shapes,
   Sun,
   Tags,
@@ -47,6 +50,7 @@ const groups: NavGroup[] = [
     label: 'Overview',
     items: [
       { to: '/', label: 'Dashboard', permission: 'dashboard.view', icon: LayoutDashboard, end: true },
+      { to: '/expiry', label: 'Warranty expiry', permission: 'dashboard.view', icon: AlertTriangle },
       { to: '/reports', label: 'Reports', permission: 'reports.view', icon: BarChart3 },
     ],
   },
@@ -54,6 +58,7 @@ const groups: NavGroup[] = [
     label: 'Inventory',
     items: [
       { to: '/assets', label: 'Assets', permission: 'assets.view', icon: HardDrive },
+      { to: '/rma', label: 'RMA', permission: 'rma.view', icon: RefreshCw },
     ],
   },
   {
@@ -79,6 +84,7 @@ const groups: NavGroup[] = [
     label: 'Settings',
     items: [
       { to: '/asset-statuses', label: 'Asset statuses', permission: 'assets.view', icon: ListChecks },
+      { to: '/activity', label: 'Activity', permission: 'activity.view', icon: History },
       { to: '/users', label: 'Users', permission: 'users.view', icon: Users },
     ],
   },

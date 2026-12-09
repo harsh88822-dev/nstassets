@@ -334,7 +334,7 @@ class ReportService
             'product_type_id' => ['nullable', 'integer', 'exists:product_types,id'],
             'asset_status_id' => ['nullable', 'integer', 'exists:asset_statuses,id'],
             'view' => ['nullable', 'in:summary,units'],
-            'warranty' => ['nullable', 'in:expired,expiring,active,none'],
+            'warranty' => ['nullable', 'in:attention,expired,expiring,active,none'],
             'days' => ['nullable', 'integer', 'min:1', 'max:365'],
             'exception' => ['nullable', 'in:missing_warranty,missing_purchase,missing_customer,serial_override'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -401,6 +401,10 @@ class ReportService
             ['key' => 'asset_code', 'label' => 'Asset ID'],
             ['key' => 'qr_reference', 'label' => 'QR reference'],
             ['key' => 'serial_number', 'label' => 'Serial number'],
+            ['key' => 'original_serial_number', 'label' => 'Original serial'],
+            ['key' => 'rma_replaced', 'label' => 'RMA'],
+            ['key' => 'rma_count', 'label' => 'RMA count'],
+            ['key' => 'rma_date', 'label' => 'RMA date'],
             ['key' => 'product', 'label' => 'Product'],
             ['key' => 'product_number', 'label' => 'Product number'],
             ['key' => 'category', 'label' => 'Category'],
@@ -448,6 +452,10 @@ class ReportService
             'asset_code' => $asset->asset_code,
             'qr_reference' => $asset->qr_reference,
             'serial_number' => $asset->serial_number,
+            'original_serial_number' => $asset->original_serial_number,
+            'rma_replaced' => $asset->rma_replaced ? 'yes' : 'no',
+            'rma_count' => (int) $asset->rma_count,
+            'rma_date' => \App\Support\DateFormat::date($asset->rma_date),
             'product' => $asset->productType?->name,
             'product_number' => $asset->productType?->product_number,
             'category' => $asset->category?->name,
@@ -461,13 +469,13 @@ class ReportService
             'contract' => $asset->contract?->contract_number,
             'status' => $asset->assetStatus?->name,
             'assignee' => $asset->assignedUser?->name,
-            'warranty_start' => $asset->warranty_start?->toDateString(),
-            'warranty_end' => $asset->warranty_end?->toDateString(),
+            'warranty_start' => \App\Support\DateFormat::date($asset->warranty_start),
+            'warranty_end' => \App\Support\DateFormat::date($asset->warranty_end),
             'warranty_status' => $this->warrantyStatus($asset->warranty_end),
-            'purchase_date' => $asset->purchase_date?->toDateString(),
+            'purchase_date' => \App\Support\DateFormat::date($asset->purchase_date),
             'purchase_cost' => $asset->purchase_cost,
-            'installation_date' => $asset->installation_date?->toDateString(),
-            'last_maintenance_date' => $asset->last_maintenance_date?->toDateString(),
+            'installation_date' => \App\Support\DateFormat::date($asset->installation_date),
+            'last_maintenance_date' => \App\Support\DateFormat::date($asset->last_maintenance_date),
             'ip_address' => $asset->ip_address,
             'mac_address' => $asset->mac_address,
             'hostname' => $asset->hostname,
@@ -480,8 +488,8 @@ class ReportService
             'remarks' => $asset->remarks,
             'serial_duplicate_override' => $asset->serial_duplicate_override ? 'yes' : 'no',
             'serial_override_reason' => $asset->serial_override_reason,
-            'created_at' => $asset->created_at?->toDateTimeString(),
-            'updated_at' => $asset->updated_at?->toDateTimeString(),
+            'created_at' => \App\Support\DateFormat::dateTime($asset->created_at),
+            'updated_at' => \App\Support\DateFormat::dateTime($asset->updated_at),
         ]);
     }
 
@@ -708,6 +716,8 @@ class ReportService
 
         if ($status === 'none') {
             $query->whereNull('warranty_end');
+        } elseif ($status === 'attention') {
+            $query->whereNotNull('warranty_end')->whereDate('warranty_end', '<=', $until->toDateString());
         } elseif ($status === 'expired') {
             $query->whereNotNull('warranty_end')->whereDate('warranty_end', '<', $today->toDateString());
         } elseif ($status === 'expiring') {

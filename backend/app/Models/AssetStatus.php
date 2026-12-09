@@ -3,11 +3,12 @@
 namespace App\Models;
 
 use App\Models\Concerns\PresentsCatalog;
+use App\Models\Concerns\TracksActor;
 use Illuminate\Database\Eloquent\Model;
 
 class AssetStatus extends Model
 {
-    use PresentsCatalog;
+    use PresentsCatalog, TracksActor;
 
     protected $fillable = ['name', 'slug', 'description', 'is_system', 'sort_order', 'is_active'];
 

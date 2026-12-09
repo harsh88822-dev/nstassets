@@ -82,6 +82,9 @@ class RoleAndPermissionSeeder extends Seeder
             ['maintenance', 'view'],
             ['reports', 'view'],
             ['reports', 'export'],
+            ['rma', 'view'],
+            ['rma', 'export'],
+            ['activity', 'view'],
         ];
     }
 
@@ -111,6 +114,8 @@ class RoleAndPermissionSeeder extends Seeder
             ['maintenance', 'view'],
             ['maintenance', 'create'],
             ['maintenance', 'edit'],
+            ['rma', 'view'],
+            ['rma', 'create'],
         ];
     }
 
@@ -136,6 +141,8 @@ class RoleAndPermissionSeeder extends Seeder
             ['warranties', 'view'],
             ['maintenance', 'view'],
             ['reports', 'view'],
+            ['rma', 'view'],
+            ['activity', 'view'],
         ];
     }
 }

@@ -1,7 +1,11 @@
+import { AlertTriangle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { GlobalSearch } from '@/components/global-search'
+import { StatusPill } from '@/components/record-list'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { cn, formatDate } from '@/lib/utils'
 
 type StatusCount = { name: string; total: number }
 
@@ -12,12 +16,19 @@ type RecentUnit = {
   location: string | null
   status: string | null
   warranty_status: string
+  warranty_end?: string | null
+}
+
+type ExpiryUnit = RecentUnit & {
+  serial_number?: string | null
+  project?: string | null
 }
 
 type DashboardResponse = {
   total: number
   statuses: StatusCount[]
-  warranties: { expired: number; expiring_90: number }
+  warranties: { expired: number; expiring_90: number; attention: number }
+  expiry: ExpiryUnit[]
   recent: RecentUnit[]
 }
 
@@ -43,6 +54,7 @@ export function DashboardPage() {
     <div className="mx-auto max-w-6xl">
       <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Dashboard</h1>
       <p className="mt-1 text-sm text-muted">Units currently in the inventory.</p>
+      <GlobalSearch className="mt-5" />
       {error && <p className="mt-4 text-sm text-danger">{error}</p>}
       {!data && !error && (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -53,6 +65,50 @@ export function DashboardPage() {
       )}
       {data && (
         <>
+          {(data.warranties.attention > 0 || data.warranties.expired > 0 || data.warranties.expiring_90 > 0) && (
+            <Link
+              to="/expiry"
+              className={cn(
+                'mt-5 flex flex-col gap-3 rounded-xl border px-4 py-4 transition sm:flex-row sm:items-center sm:justify-between',
+                data.warranties.expired > 0
+                  ? 'border-danger/35 bg-[#fdecec] hover:border-danger/55 dark:bg-[#3a1f1f]/40'
+                  : 'border-[#8a5a12]/35 bg-[#fff7ed] hover:border-[#8a5a12]/55 dark:bg-[#3a2718]/40',
+              )}
+            >
+              <div className="flex min-w-0 items-start gap-3">
+                <span
+                  className={cn(
+                    'mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg',
+                    data.warranties.expired > 0 ? 'bg-danger/15 text-danger' : 'bg-[#8a5a12]/15 text-[#8a5a12]',
+                  )}
+                >
+                  <AlertTriangle className="size-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className={cn('font-semibold', data.warranties.expired > 0 ? 'text-danger' : 'text-[#8a5a12]')}>
+                    Warranty attention needed
+                  </p>
+                  <p className="mt-1 text-sm text-ink/80">
+                    {data.warranties.expired > 0 && (
+                      <>
+                        <span className="font-medium text-danger">{data.warranties.expired.toLocaleString()} expired</span>
+                        {data.warranties.expiring_90 > 0 ? ' · ' : ''}
+                      </>
+                    )}
+                    {data.warranties.expiring_90 > 0 && (
+                      <span className="font-medium text-[#8a5a12]">
+                        {data.warranties.expiring_90.toLocaleString()} expiring within 90 days
+                      </span>
+                    )}
+                    . Review and renew these units.
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 text-sm font-medium text-ink underline-offset-4 sm:pl-4">
+                View expiry list →
+              </span>
+            </Link>
+          )}
           <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <article className="rounded-xl border border-line bg-card px-4 py-4">
               <p className="text-sm text-muted">Total units</p>
@@ -64,17 +120,70 @@ export function DashboardPage() {
                 <p className="mt-2 text-3xl font-semibold text-ink tabular-nums">{status.total.toLocaleString()}</p>
               </article>
             ))}
-            <article className="rounded-xl border border-line bg-card px-4 py-4">
+            <Link
+              to="/expiry?focus=expired"
+              className="rounded-xl border border-line bg-card px-4 py-4 transition hover:border-danger/40 hover:bg-[#fdecec]/60 dark:hover:bg-[#3a1f1f]/30"
+            >
               <p className="text-sm text-muted">Expired warranty</p>
               <p className={`mt-2 text-3xl font-semibold tabular-nums ${data.warranties.expired > 0 ? 'text-danger' : 'text-ink'}`}>
                 {data.warranties.expired.toLocaleString()}
               </p>
-            </article>
-            <article className="rounded-xl border border-line bg-card px-4 py-4">
+              <p className="mt-2 text-xs font-medium text-ink/70">View full list →</p>
+            </Link>
+            <Link
+              to="/expiry?focus=expiring"
+              className="rounded-xl border border-line bg-card px-4 py-4 transition hover:border-[#8a5a12]/40 hover:bg-[#fff7ed]/70 dark:hover:bg-[#3a2718]/30"
+            >
               <p className="text-sm text-muted">Expiring in 90 days</p>
               <p className="mt-2 text-3xl font-semibold text-ink tabular-nums">{data.warranties.expiring_90.toLocaleString()}</p>
-            </article>
+              <p className="mt-2 text-xs font-medium text-ink/70">View full list →</p>
+            </Link>
           </div>
+
+          <section className="mt-8 overflow-hidden rounded-xl border border-line bg-card">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+              <div>
+                <h2 className="text-sm font-medium text-ink">Expired and near expiry</h2>
+                <p className="text-sm text-muted">
+                  {(data.warranties.attention ?? data.warranties.expired + data.warranties.expiring_90).toLocaleString()} unit
+                  {(data.warranties.attention ?? data.warranties.expired + data.warranties.expiring_90) === 1 ? '' : 's'} need attention
+                </p>
+              </div>
+              <Link className="text-sm font-medium text-ink underline-offset-4 hover:underline" to="/expiry">
+                View all
+              </Link>
+            </div>
+            {data.expiry.length === 0 ? (
+              <p className="px-4 py-8 text-sm text-muted">No units are expired or due within 90 days.</p>
+            ) : (
+              <ul className="divide-y divide-line">
+                {data.expiry.map((unit) => (
+                  <li
+                    key={unit.id}
+                    className={`flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 ${
+                      unit.warranty_status === 'expired'
+                        ? 'bg-[#fdecec]/70 dark:bg-[#3a1f1f]/30'
+                        : 'bg-[#fff7ed]/70 dark:bg-[#3a2718]/25'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <Link className="font-medium text-ink underline-offset-4 hover:underline" to={`/assets/${unit.id}?view=1`}>
+                        {unit.asset_code}
+                      </Link>
+                      <p className="truncate text-sm text-muted">
+                        {unit.product_name ?? 'No product'}
+                        {' · '}
+                        {unit.location ?? 'No location'}
+                        {unit.warranty_end ? ` · ends ${formatDate(unit.warranty_end)}` : ''}
+                      </p>
+                    </div>
+                    <StatusPill value={warrantyLabel(unit.warranty_status)} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
           <section className="mt-8 overflow-hidden rounded-xl border border-line bg-card">
             <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
               <h2 className="text-sm font-medium text-ink">Recent units</h2>

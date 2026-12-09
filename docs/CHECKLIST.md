@@ -11,9 +11,9 @@
 | Master data screens | Done |
 | Product numbers and asset registration | Done |
 | QR codes, labels, scanning | Not started |
-| Movements and full audit screens | Not started |
+| Movements and full audit screens | Activity + RMA done; movements not started |
 | Dashboard charts | Not started |
 | Warranty reminders | Not started |
 | Reports and exports | Done |
-| Bulk import | Not started |
+| Bulk import | Asset CSV import done |
 | Backup and deployment guide | Not started |

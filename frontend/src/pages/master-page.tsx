@@ -2,9 +2,12 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { RecordList, RowActions, StatusPill } from '@/components/record-list'
-import { Button, ButtonLink, CheckField, ComboBox, DetailList, Field, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note, Select, Textarea } from '@/components/ui'
+import { PageActionBar } from '@/components/action-bar'
+import { DatePicker } from '@/components/date-picker'
+import { inactiveRowClass, isInactiveValue, RecordList, RowActions, StatusPill } from '@/components/record-list'
+import { Button, CheckField, ComboBox, DetailList, Field, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note, Textarea } from '@/components/ui'
 import { ApiError, api, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
+import { formatDate, formatDateTime } from '@/lib/utils'
 import { catalogByKey, LOCATION_PARENTS } from '@/lib/catalogs'
 import type { CatalogField } from '@/lib/catalogs'
 import { useAuth } from '@/lib/auth'
@@ -33,6 +36,13 @@ function fieldBucket(field: CatalogField): 'classification' | 'details' | 'statu
   return 'details'
 }
 
+function personName(value: unknown): string {
+  if (value && typeof value === 'object' && 'name' in value && (value as { name?: unknown }).name) {
+    return String((value as { name: unknown }).name)
+  }
+  return '—'
+}
+
 function display(row: CatalogRecord, key: string): string {
   const value = key.split('.').reduce<unknown>((current, part) => {
     if (current && typeof current === 'object' && part in (current as Record<string, unknown>)) {
@@ -43,7 +53,11 @@ function display(row: CatalogRecord, key: string): string {
 
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (value == null || value === '') return '—'
-  return String(value)
+  const text = String(value)
+  if (/(_date|_at)$/i.test(key) || /^\d{4}-\d{2}-\d{2}/.test(text)) {
+    return text.includes(' ') || text.includes('T') ? formatDateTime(text) : formatDate(text)
+  }
+  return text
 }
 
 function blankValues(fields: CatalogField[]): Record<string, string> {
@@ -169,6 +183,10 @@ export function MasterListPage({ catalog }: { catalog: string }) {
           return text
         },
       }))}
+      rowClassName={(row) => {
+        const status = row.status ?? row.is_active
+        return isInactiveValue(status) ? inactiveRowClass : undefined
+      }}
       actions={(row) => (
         <RowActions
           viewTo={`/${catalog}/${row.id}?view=1`}
@@ -378,6 +396,7 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
     if (field.options) return field.options.find((option) => option.value === values[field.name])?.label ?? '—'
     if (field.kind === 'status') return values[field.name] === 'inactive' ? 'Inactive' : 'Active'
     if (field.kind === 'boolean') return values[field.name] === 'true' ? 'Yes' : 'No'
+    if (field.kind === 'date') return formatDate(values[field.name])
     return values[field.name] || '—'
   }
 
@@ -421,14 +440,17 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
 
   return (
     <FormPage title={heading} description={viewing ? `Saved ${definition.singular}. Use Edit to change it.` : 'Fill each section, then save. Required fields are marked.'}>
-      <div className="mb-4 flex flex-wrap gap-2">
-        <ButtonLink to={`/${catalog}`} variant="secondary" size="sm">Back to list</ButtonLink>
-        {viewing && editable && <ButtonLink to={`/${catalog}/${id}`} size="sm">Edit</ButtonLink>}
-        {editing && !viewing && <ButtonLink to={`/${catalog}/${id}?view=1`} variant="secondary" size="sm">View</ButtonLink>}
-        {editing && can(`${definition.permission}.delete`) && !record?.is_system && (
-          <Button type="button" variant="danger" size="sm" onClick={() => void remove()}>{confirmingDelete ? 'Confirm delete' : 'Delete'}</Button>
-        )}
-      </div>
+      <PageActionBar
+        backTo={`/${catalog}`}
+        viewTo={editing && !viewing ? `/${catalog}/${id}?view=1` : undefined}
+        editTo={viewing && editable ? `/${catalog}/${id}` : undefined}
+        canView={editing && !viewing}
+        canEdit={viewing && editable}
+        canDelete={editing && can(`${definition.permission}.delete`) && !record?.is_system}
+        confirmingDelete={confirmingDelete}
+        onDelete={() => void remove()}
+        onCancelDelete={() => setConfirmingDelete(false)}
+      />
       {confirmingDelete && <div className="mb-4"><Note tone="danger">If this {definition.singular} is still used, set its status to Inactive instead of deleting it.</Note></div>}
       {viewing ? (
         <div className="space-y-4">
@@ -440,6 +462,16 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
               </FormSection>
             </FormCard>
           ))}
+          <FormCard>
+            <FormSection title="Record history">
+              <DetailList items={[
+                { label: 'Added by', value: personName(record?.creator) },
+                { label: 'Added at', value: formatDateTime(record?.created_at ? String(record.created_at) : null) },
+                { label: 'Updated by', value: personName(record?.updater) },
+                { label: 'Updated at', value: formatDateTime(record?.updated_at ? String(record.updated_at) : null) },
+              ]} />
+            </FormSection>
+          </FormCard>
         </div>
       ) : (
         <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
@@ -487,25 +519,35 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
             onChange={(value) => changeField(field.name, value)}
           />
         ) : field.kind === 'select' || field.kind === 'status' ? (
-          <Select id={field.name} value={values[field.name] ?? ''} required={field.required} disabled={locked} onChange={(event) => changeField(field.name, event.target.value)}>
-            {field.kind === 'status' ? (
-              <>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </>
-            ) : (
-              <>
-                <option value="">Select</option>
-                {field.options?.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </>
-            )}
-          </Select>
+          <ComboBox
+            id={field.name}
+            value={values[field.name] ?? ''}
+            required={field.required}
+            disabled={locked}
+            allowClear={!field.required || field.kind === 'select'}
+            placeholder={field.kind === 'status' ? 'Select status' : `Select ${label.toLowerCase()}`}
+            options={
+              field.kind === 'status'
+                ? [
+                    { id: 'active', name: 'Active' },
+                    { id: 'inactive', name: 'Inactive' },
+                  ]
+                : (field.options ?? []).map((option) => ({ id: option.value, name: option.label }))
+            }
+            onChange={(next) => changeField(field.name, next)}
+          />
+        ) : field.kind === 'date' ? (
+          <DatePicker
+            id={field.name}
+            value={values[field.name] ?? ''}
+            required={field.required}
+            disabled={locked}
+            onChange={(next) => changeField(field.name, next)}
+          />
         ) : (
           <Input
             id={field.name}
-            type={field.kind === 'number' ? 'number' : field.kind === 'date' ? 'date' : field.kind === 'email' ? 'email' : 'text'}
+            type={field.kind === 'number' ? 'number' : field.kind === 'email' ? 'email' : 'text'}
             value={values[field.name] ?? ''}
             required={field.required}
             readOnly={field.readOnly}

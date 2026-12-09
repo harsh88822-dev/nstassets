@@ -1,6 +1,5 @@
-import { Eye, Pencil, Trash2 } from 'lucide-react'
-import { useState } from 'react'
 import type { ReactNode } from 'react'
+import { RecordActionBar } from '@/components/action-bar'
 import { SearchField } from '@/components/search-field'
 import { Button, ButtonLink } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -9,6 +8,19 @@ export type ListColumn<T> = {
   key: string
   label: string
   value: (row: T) => ReactNode
+}
+
+export const inactiveRowClass =
+  'bg-[#f1f1f3] text-muted dark:bg-[#2c2c31]/70 dark:text-[#a8a8b0]'
+
+export const rmaRowClass =
+  'bg-[#fff7ed] dark:bg-[#3a2718]/40'
+
+export function isInactiveValue(value: unknown): boolean {
+  if (typeof value === 'boolean') return value === false
+  if (value == null) return false
+  const normalized = String(value).trim().toLowerCase()
+  return normalized === 'inactive' || normalized === 'no' || normalized === 'false'
 }
 
 export function StatusPill({ value }: { value: string }) {
@@ -50,51 +62,15 @@ export function RowActions({
   canDelete: boolean
   onDelete?: () => Promise<void>
 }) {
-  const [confirming, setConfirming] = useState(false)
-  const [pending, setPending] = useState(false)
-
-  if (confirming) {
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm text-danger">Delete this record?</span>
-        <Button
-          type="button"
-          size="sm"
-          variant="danger"
-          disabled={pending}
-          onClick={() => {
-            if (!onDelete) return
-            setPending(true)
-            void onDelete().finally(() => setPending(false))
-          }}
-        >
-          {pending ? 'Deleting…' : 'Confirm'}
-        </Button>
-        <Button type="button" size="sm" variant="secondary" onClick={() => setConfirming(false)}>
-          Cancel
-        </Button>
-      </div>
-    )
-  }
-
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <ButtonLink to={viewTo} variant="secondary" size="sm">
-        <Eye className="size-3.5" aria-hidden="true" />
-        View
-      </ButtonLink>
-      {canEdit && (
-        <ButtonLink to={editTo} variant="secondary" size="sm">
-          <Pencil className="size-3.5" aria-hidden="true" />
-          Edit
-        </ButtonLink>
-      )}
-      {canDelete && onDelete && (
-        <Button type="button" variant="danger" size="sm" onClick={() => setConfirming(true)}>
-          <Trash2 className="size-3.5" aria-hidden="true" />
-          Delete
-        </Button>
-      )}
+    <div className="flex justify-end">
+      <RecordActionBar
+        viewTo={viewTo}
+        editTo={editTo}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        onDelete={onDelete}
+      />
     </div>
   )
 }
@@ -115,6 +91,8 @@ export function RecordList<T extends { id: number }>({
   lastPage,
   onPage,
   actions,
+  hideHeader = false,
+  rowClassName,
 }: {
   title: string
   summary: string
@@ -131,18 +109,22 @@ export function RecordList<T extends { id: number }>({
   lastPage: number
   onPage: (page: number) => void
   actions: (row: T) => ReactNode
+  hideHeader?: boolean
+  rowClassName?: (row: T) => string | undefined
 }) {
   const [lead, ...rest] = columns
 
   return (
-    <div className="mx-auto max-w-6xl">
-      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">{title}</h1>
-          <p className="mt-1 text-sm text-muted">{summary}</p>
+    <div className={hideHeader ? undefined : 'mx-auto max-w-6xl'}>
+      {!hideHeader && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight text-ink">{title}</h1>
+            <p className="mt-1 text-sm text-muted">{summary}</p>
+          </div>
+          {addTo && addLabel && <ButtonLink className="w-full sm:w-auto" to={addTo}>{addLabel}</ButtonLink>}
         </div>
-        {addTo && addLabel && <ButtonLink className="w-full sm:w-auto" to={addTo}>{addLabel}</ButtonLink>}
-      </div>
+      )}
 
       <SearchField className="mt-5" value={query} onChange={onQueryChange} placeholder={searchPlaceholder} />
 
@@ -150,7 +132,7 @@ export function RecordList<T extends { id: number }>({
         {loading && <li className="rounded-xl border border-line bg-card px-4 py-8 text-center text-sm text-muted">Loading…</li>}
         {!loading && rows.length === 0 && <li className="rounded-xl border border-line bg-card px-4 py-8 text-center text-sm text-muted">{empty}</li>}
         {rows.map((row) => (
-          <li key={row.id} className="rounded-xl border border-line bg-card p-4">
+          <li key={row.id} className={cn('rounded-xl border border-line bg-card p-4', rowClassName?.(row))}>
             {lead && <p className="text-base font-semibold text-ink">{lead.value(row)}</p>}
             <dl className="mt-3 space-y-2">
               {rest.map((column) => (
@@ -160,7 +142,7 @@ export function RecordList<T extends { id: number }>({
                 </div>
               ))}
             </dl>
-            <div className="mt-4 border-t border-line pt-3">{actions(row)}</div>
+            <div className="mt-4 flex justify-end border-t border-line pt-3">{actions(row)}</div>
           </li>
         ))}
       </ul>
@@ -174,7 +156,9 @@ export function RecordList<T extends { id: number }>({
                   {column.label}
                 </th>
               ))}
-              <th className="sticky right-0 bg-paper px-4 py-3 text-right font-medium shadow-[-8px_0_8px_-8px_rgba(28,25,23,0.25)]">Actions</th>
+              <th className="sticky right-0 w-px bg-paper px-3 py-3 text-right font-medium shadow-[-8px_0_8px_-8px_rgba(28,25,23,0.25)]">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -192,16 +176,19 @@ export function RecordList<T extends { id: number }>({
                 </td>
               </tr>
             )}
-            {rows.map((row) => (
-              <tr key={row.id} className="border-b border-line/70 last:border-0">
-                {columns.map((column) => (
-                  <td key={column.key} className="px-4 py-3 align-middle whitespace-nowrap">
-                    {column.value(row)}
-                  </td>
-                ))}
-                <td className="sticky right-0 bg-card px-4 py-3 text-right align-middle shadow-[-8px_0_8px_-8px_rgba(28,25,23,0.18)]">{actions(row)}</td>
-              </tr>
-            ))}
+            {rows.map((row) => {
+              const highlight = rowClassName?.(row)
+              return (
+                <tr key={row.id} className={cn('border-b border-line/70 last:border-0', highlight)}>
+                  {columns.map((column) => (
+                    <td key={column.key} className="px-4 py-3 align-middle whitespace-nowrap">
+                      {column.value(row)}
+                    </td>
+                  ))}
+                  <td className={cn('sticky right-0 px-3 py-2.5 text-right align-middle shadow-[-8px_0_8px_-8px_rgba(28,25,23,0.18)]', highlight || 'bg-card')}>{actions(row)}</td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>

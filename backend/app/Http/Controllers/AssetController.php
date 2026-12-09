@@ -208,6 +208,8 @@ class AssetController extends Controller
             'contract',
             'assetStatus',
             'assignedUser',
+            'creator',
+            'updater',
         ];
     }
 }

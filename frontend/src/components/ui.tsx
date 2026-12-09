@@ -21,7 +21,8 @@ const buttonStyles = cva(
       size: {
         md: 'h-11 px-4',
         sm: 'h-9 px-3 text-xs',
-        icon: 'h-11 w-11',
+        icon: 'h-11 w-11 p-0',
+        iconSm: 'h-9 w-9 p-0',
       },
     },
     defaultVariants: { variant: 'primary', size: 'md' },
@@ -40,13 +41,17 @@ export function ButtonLink({
   variant,
   size,
   children,
+  title,
+  'aria-label': ariaLabel,
 }: {
   to: string
   className?: string
   children: ReactNode
+  title?: string
+  'aria-label'?: string
 } & VariantProps<typeof buttonStyles>) {
   return (
-    <Link to={to} className={cn(buttonStyles({ variant, size }), className)}>
+    <Link to={to} title={title} aria-label={ariaLabel} className={cn(buttonStyles({ variant, size }), className)}>
       {children}
     </Link>
   )
@@ -115,7 +120,7 @@ export function Field({
       data-field-error={error ? 'true' : undefined}
       className={cn(
         wide && 'sm:col-span-2',
-        error && '[&_input]:border-danger [&_input]:focus:border-danger [&_input]:focus:ring-danger/20 [&_button]:border-danger [&_select]:border-danger [&_textarea]:border-danger',
+        error && '[&_input]:border-danger [&_input]:focus:border-danger [&_input]:focus:ring-danger/20 [&_button]:border-danger [&_select]:border-danger [&_textarea]:border-danger [&_[data-date-picker]]:border-danger [&_[data-date-picker]]:focus-within:border-danger [&_[data-date-picker]]:focus-within:ring-danger/20',
       )}
     >
       {label && (
@@ -166,6 +171,8 @@ export function FormSection({ id, title, description, children }: { id?: string;
   )
 }
 
+export type ComboOption = { id: number | string; name: string }
+
 export function ComboBox({
   id,
   value,
@@ -175,15 +182,17 @@ export function ComboBox({
   disabled,
   loading,
   required,
+  allowClear = true,
 }: {
   id?: string
   value: string
-  options: { id: number; name: string }[]
+  options: ComboOption[]
   onChange: (value: string) => void
   placeholder?: string
   disabled?: boolean
   loading?: boolean
   required?: boolean
+  allowClear?: boolean
 }) {
   const listId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -194,7 +203,11 @@ export function ComboBox({
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase()
     if (!term) return options
-    return options.filter((option) => option.name.toLowerCase().includes(term))
+    return options.filter((option) => {
+      const name = option.name.toLowerCase()
+      const key = String(option.id).toLowerCase()
+      return name.includes(term) || key.includes(term)
+    })
   }, [options, query])
 
   useEffect(() => {
@@ -239,7 +252,7 @@ export function ComboBox({
           <input
             ref={searchRef}
             value={query}
-            placeholder="Search…"
+            placeholder="Type to search…"
             type="search"
             enterKeyHint="search"
             className="mb-2 h-10 w-full rounded-md border border-line bg-paper px-3 text-sm text-ink outline-none focus:border-ink"
@@ -255,14 +268,16 @@ export function ComboBox({
             }}
           />
           <ul id={listId} role="listbox" className="max-h-48 overflow-auto overscroll-contain sm:max-h-56">
-            <li>
-              <button type="button" className="w-full rounded-md px-2 py-2.5 text-left text-sm text-muted hover:bg-paper" onClick={() => { onChange(''); setOpen(false) }}>
-                {placeholder}
-              </button>
-            </li>
+            {allowClear && (
+              <li>
+                <button type="button" className="w-full rounded-md px-2 py-2.5 text-left text-sm text-muted hover:bg-paper" onClick={() => { onChange(''); setOpen(false) }}>
+                  {placeholder}
+                </button>
+              </li>
+            )}
             {filtered.length === 0 && <li className="px-2 py-2.5 text-sm text-muted">No matches.</li>}
             {filtered.map((option) => (
-              <li key={option.id}>
+              <li key={String(option.id)}>
                 <button
                   type="button"
                   role="option"
