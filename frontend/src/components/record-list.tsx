@@ -193,13 +193,13 @@ export function RecordList<T extends { id: number }>({
         </table>
       </div>
 
-      {lastPage > 1 && (
+      {!loading && rows.length > 0 && (
         <div className="mt-4 flex items-center justify-end gap-2">
           <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
             Previous
           </Button>
           <span className="text-sm text-muted">
-            {page} / {lastPage}
+            Page {page} of {Math.max(1, lastPage)}
           </span>
           <Button variant="secondary" size="sm" disabled={page >= lastPage} onClick={() => onPage(page + 1)}>
             Next

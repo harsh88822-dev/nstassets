@@ -14,7 +14,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class RmaService
 {
     /**
-     * @return list<array<string, mixed>>
+     * @return array{data: list<array<string, mixed>>, meta: array{limit: int, returned: int, has_more: bool}}
      */
     public function availableSerials(User $actor, array $filters): array
     {
@@ -39,9 +39,11 @@ class RmaService
             });
         }
 
-        return $query
+        $limit = min(50, max(1, (int) ($filters['limit'] ?? 40)));
+
+        $rows = $query
             ->orderBy('serial_number')
-            ->limit(500)
+            ->limit($limit)
             ->get()
             ->map(fn (Asset $asset): array => [
                 'id' => $asset->id,
@@ -57,6 +59,15 @@ class RmaService
             ])
             ->values()
             ->all();
+
+        return [
+            'data' => $rows,
+            'meta' => [
+                'limit' => $limit,
+                'returned' => count($rows),
+                'has_more' => count($rows) >= $limit,
+            ],
+        ];
     }
 
     public function replaceSerial(User $actor, int $assetId, string $newSerial, ?string $reason = null, ?string $rmaDate = null): AssetRma

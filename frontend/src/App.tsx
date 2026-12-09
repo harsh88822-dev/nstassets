@@ -10,7 +10,7 @@ import { AssetCodePage, AssetFormPage, AssetsPage } from '@/pages/assets-page'
 import { MasterFormPage, MasterListPage } from '@/pages/master-page'
 import { ActivityPage } from '@/pages/activity-page'
 import { ReportDetailPage, ReportsPage } from '@/pages/reports-page'
-import { RmaPage } from '@/pages/rma-page'
+import { RmaFormPage, RmaPage } from '@/pages/rma-page'
 import { UserFormPage, UsersPage } from '@/pages/users-page'
 import type { ReactNode } from 'react'
 
@@ -50,6 +50,7 @@ export default function App() {
         <Route path="assets/code/:code" element={<AssetCodePage />} />
         <Route path="assets/:id" element={<AssetFormPage />} />
         <Route path="rma" element={<RmaPage />} />
+        <Route path="rma/new" element={<RmaFormPage />} />
         {catalogs.map((catalog) => (
           <Route key={catalog.key} path={catalog.key} element={<MasterListPage key={catalog.key} catalog={catalog.key} />} />
         ))}

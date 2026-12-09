@@ -183,6 +183,9 @@ export function ComboBox({
   loading,
   required,
   allowClear = true,
+  localFilter = true,
+  onSearchChange,
+  searchHint,
 }: {
   id?: string
   value: string
@@ -193,6 +196,9 @@ export function ComboBox({
   loading?: boolean
   required?: boolean
   allowClear?: boolean
+  localFilter?: boolean
+  onSearchChange?: (query: string) => void
+  searchHint?: string
 }) {
   const listId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -201,6 +207,7 @@ export function ComboBox({
   const [query, setQuery] = useState('')
   const selected = options.find((option) => String(option.id) === value)
   const filtered = useMemo(() => {
+    if (!localFilter) return options
     const term = query.trim().toLowerCase()
     if (!term) return options
     return options.filter((option) => {
@@ -208,7 +215,13 @@ export function ComboBox({
       const key = String(option.id).toLowerCase()
       return name.includes(term) || key.includes(term)
     })
-  }, [options, query])
+  }, [options, query, localFilter])
+
+  useEffect(() => {
+    if (!onSearchChange) return
+    const timer = window.setTimeout(() => onSearchChange(query), 250)
+    return () => window.clearTimeout(timer)
+  }, [query, onSearchChange])
 
   useEffect(() => {
     function onPointer(event: MouseEvent) {
@@ -267,6 +280,7 @@ export function ComboBox({
               }
             }}
           />
+          {searchHint && <p className="mb-2 px-1 text-xs text-muted">{searchHint}</p>}
           <ul id={listId} role="listbox" className="max-h-48 overflow-auto overscroll-contain sm:max-h-56">
             {allowClear && (
               <li>

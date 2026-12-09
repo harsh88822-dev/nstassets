@@ -54,6 +54,10 @@ class RmaTest extends TestCase
 
         $this->assertTrue(collect($serials)->contains(fn ($row) => $row['serial_number'] === 'SN-OLD-1'));
 
+        $this->getJson('/api/v1/rmas?per_page=15')
+            ->assertOk()
+            ->assertJsonStructure(['data', 'meta' => ['current_page', 'last_page', 'total']]);
+
         $rma = $this->postJson('/api/v1/rmas', [
             'asset_id' => $asset['id'],
             'new_serial_number' => 'SN-NEW-1',

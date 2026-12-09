@@ -1,5 +1,7 @@
+import { Eye } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
+import { ActionToolbar, IconActionLink } from '@/components/action-bar'
 import { RecordList, StatusPill } from '@/components/record-list'
 import { ButtonLink } from '@/components/ui'
 import { api } from '@/lib/api'
@@ -158,9 +160,13 @@ export function ExpiryPage() {
           ]}
           actions={(row) => (
             can('assets.view') ? (
-              <ButtonLink to={`/assets/${row.id}?view=1`} variant="secondary" size="sm">
-                Open
-              </ButtonLink>
+              <div className="flex justify-end">
+                <ActionToolbar>
+                  <IconActionLink to={`/assets/${row.id}?view=1`} label="View">
+                    <Eye className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </IconActionLink>
+                </ActionToolbar>
+              </div>
             ) : (
               <span className="text-sm text-muted">—</span>
             )

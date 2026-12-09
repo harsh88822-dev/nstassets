@@ -43,11 +43,12 @@ class RmaController extends Controller
             'product_type_id' => ['nullable', 'integer', 'exists:product_types,id'],
             'model_id' => ['nullable', 'integer', 'exists:models,id'],
             'search' => ['nullable', 'string', 'max:255'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:50'],
         ]);
 
-        return response()->json([
-            'data' => $this->rmas->availableSerials($user, $filters),
-        ]);
+        $result = $this->rmas->availableSerials($user, $filters);
+
+        return response()->json($result);
     }
 
     public function store(Request $request): JsonResponse
