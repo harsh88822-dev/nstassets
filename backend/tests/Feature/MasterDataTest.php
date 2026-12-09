@@ -1,0 +1,298 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Category;
+use App\Models\IdentifierSequence;
+use App\Models\Manufacturer;
+use App\Models\ProductType;
+use App\Models\Role;
+use App\Models\User;
+use Database\Seeders\ReferenceDataSeeder;
+use Database\Seeders\RoleAndPermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class MasterDataTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed([
+            RoleAndPermissionSeeder::class,
+            ReferenceDataSeeder::class,
+        ]);
+    }
+
+    public function test_viewer_can_list_projects_but_cannot_create_one(): void
+    {
+        $viewer = $this->userWithRole('viewer');
+        $this->signIn($viewer);
+
+        $this->getJson('/api/v1/projects')->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson('/api/v1/projects', [
+            'name' => 'Tower',
+            'code' => 'TWR',
+            'status' => 'active',
+        ])->assertForbidden();
+    }
+
+    public function test_category_filters_subcategories_and_blocks_delete_while_in_use(): void
+    {
+        $admin = $this->userWithRole('admin');
+        $this->signIn($admin);
+
+        $network = $this->postJson('/api/v1/categories', [
+            'name' => 'Network',
+            'description' => 'Switches and routers',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->postJson('/api/v1/categories', [
+            'name' => 'Power',
+            'status' => 'active',
+        ])->assertCreated();
+
+        $switches = $this->postJson('/api/v1/subcategories', [
+            'category_id' => $network['id'],
+            'name' => 'Switches',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->getJson('/api/v1/subcategories?dropdown=1&category_id='.$network['id'])
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'Switches');
+
+        $this->deleteJson('/api/v1/categories/'.$network['id'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['record']);
+
+        $this->putJson('/api/v1/categories/'.$network['id'], [
+            'name' => 'Network',
+            'description' => 'Switches and routers',
+            'status' => 'inactive',
+        ])->assertOk()->assertJsonPath('data.status', 'inactive');
+
+        $this->getJson('/api/v1/categories?dropdown=1')
+            ->assertOk()
+            ->assertJsonMissing(['name' => 'Network']);
+
+        $this->deleteJson('/api/v1/subcategories/'.$switches['id'])->assertOk();
+        $this->deleteJson('/api/v1/categories/'.$network['id'])->assertOk();
+        $this->assertSoftDeleted('categories', ['id' => $network['id']]);
+    }
+
+    public function test_product_type_must_use_a_subcategory_from_the_selected_category(): void
+    {
+        $admin = $this->userWithRole('admin');
+        $this->signIn($admin);
+
+        $network = Category::query()->create(['name' => 'Network', 'status' => 'active']);
+        $power = Category::query()->create(['name' => 'Power', 'status' => 'active']);
+        $switches = $network->subcategories()->create(['name' => 'Switches', 'status' => 'active']);
+        $manufacturer = Manufacturer::query()->create(['name' => 'Cisco Hierarchy', 'status' => 'active']);
+        $model = $manufacturer->equipmentModels()->create(['name' => 'C9200', 'status' => 'active']);
+
+        $this->postJson('/api/v1/product-types', [
+            'name' => 'Wrong category product',
+            'category_id' => $power->id,
+            'subcategory_id' => $switches->id,
+            'manufacturer_id' => $manufacturer->id,
+            'model_id' => $model->id,
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['subcategory_id']);
+
+        $this->postJson('/api/v1/product-types', [
+            'name' => 'Correct category product',
+            'category_id' => $network->id,
+            'subcategory_id' => $switches->id,
+            'manufacturer_id' => $manufacturer->id,
+            'model_id' => $model->id,
+            'status' => 'active',
+        ])->assertCreated();
+    }
+
+    public function test_locations_follow_the_hierarchy(): void
+    {
+        $admin = $this->userWithRole('admin');
+        $this->signIn($admin);
+
+        $this->postJson('/api/v1/locations', [
+            'type' => 'state',
+            'name' => 'Gujarat',
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['parent_id']);
+
+        $country = $this->postJson('/api/v1/locations', [
+            'type' => 'country',
+            'name' => 'India',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->postJson('/api/v1/locations', [
+            'type' => 'city',
+            'parent_id' => $country['id'],
+            'name' => 'Ahmedabad',
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['parent_id']);
+
+        $state = $this->postJson('/api/v1/locations', [
+            'type' => 'state',
+            'parent_id' => $country['id'],
+            'name' => 'Gujarat',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->getJson('/api/v1/locations?dropdown=1&type=state')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $state['id']);
+    }
+
+    public function test_contracts_are_filtered_by_customer_and_models_by_manufacturer(): void
+    {
+        $admin = $this->userWithRole('admin');
+        $this->signIn($admin);
+
+        $customer = $this->postJson('/api/v1/customers', [
+            'name' => 'North Plant',
+            'code' => 'NP',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $other = $this->postJson('/api/v1/customers', [
+            'name' => 'South Plant',
+            'code' => 'SP',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->postJson('/api/v1/contracts', [
+            'contract_number' => 'C-100',
+            'customer_id' => $customer['id'],
+            'status' => 'active',
+        ])->assertCreated();
+
+        $this->postJson('/api/v1/contracts', [
+            'contract_number' => 'C-200',
+            'customer_id' => $other['id'],
+            'status' => 'active',
+        ])->assertCreated();
+
+        $this->getJson('/api/v1/contracts?customer_id='.$customer['id'])
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.contract_number', 'C-100');
+
+        $cisco = $this->postJson('/api/v1/manufacturers', [
+            'name' => 'Cisco',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $hp = $this->postJson('/api/v1/manufacturers', [
+            'name' => 'HP',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->postJson('/api/v1/models', [
+            'manufacturer_id' => $cisco['id'],
+            'name' => 'C9300',
+            'status' => 'active',
+        ])->assertCreated();
+
+        $this->postJson('/api/v1/models', [
+            'manufacturer_id' => $hp['id'],
+            'name' => 'Aruba',
+            'status' => 'active',
+        ])->assertCreated();
+
+        $this->getJson('/api/v1/models?dropdown=1&manufacturer_id='.$cisco['id'])
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'C9300');
+    }
+
+    public function test_product_numbers_are_generated_once_and_never_reused(): void
+    {
+        $admin = $this->userWithRole('admin');
+        $this->signIn($admin);
+
+        $payload = $this->productPayload();
+        $first = $this->postJson('/api/v1/product-types', $payload)->assertCreated()->json('data');
+        $second = $this->postJson('/api/v1/product-types', [...$payload, 'name' => 'Core switch'])->assertCreated()->json('data');
+
+        $this->assertSame('PRD-000001', $first['product_number']);
+        $this->assertSame('PRD-000002', $second['product_number']);
+
+        $this->putJson('/api/v1/product-types/'.$first['id'], [...$payload, 'name' => 'Renamed switch'])
+            ->assertOk()
+            ->assertJsonPath('data.product_number', 'PRD-000001');
+
+        $this->deleteJson('/api/v1/product-types/'.$first['id'])->assertOk();
+
+        $third = $this->postJson('/api/v1/product-types', [...$payload, 'name' => 'Replacement'])->assertCreated()->json('data');
+        $this->assertSame('PRD-000003', $third['product_number']);
+        $this->assertSame(4, IdentifierSequence::query()->where('sequence_key', 'product')->value('next_number'));
+        $this->assertSoftDeleted(ProductType::class, ['id' => $first['id']]);
+    }
+
+    public function test_built_in_statuses_cannot_be_deleted(): void
+    {
+        $admin = $this->userWithRole('admin');
+        $this->signIn($admin);
+
+        $active = $this->getJson('/api/v1/asset-statuses')->assertOk()->json('data.0.id');
+
+        $this->deleteJson('/api/v1/asset-statuses/'.$active)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['record']);
+
+        $custom = $this->postJson('/api/v1/asset-statuses', [
+            'name' => 'In transit',
+            'sort_order' => 20,
+            'is_active' => true,
+        ])->assertCreated()->json('data');
+
+        $this->assertSame('in-transit', $custom['slug']);
+        $this->deleteJson('/api/v1/asset-statuses/'.$custom['id'])->assertOk();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function productPayload(): array
+    {
+        $category = Category::query()->create(['name' => 'Network', 'status' => 'active']);
+        $subcategory = $category->subcategories()->create(['name' => 'Switches', 'status' => 'active']);
+        $manufacturer = Manufacturer::query()->create(['name' => 'Cisco', 'status' => 'active']);
+        $model = $manufacturer->equipmentModels()->create(['name' => 'C9300', 'status' => 'active']);
+
+        return [
+            'name' => 'Cisco C9300',
+            'category_id' => $category->id,
+            'subcategory_id' => $subcategory->id,
+            'manufacturer_id' => $manufacturer->id,
+            'model_id' => $model->id,
+            'status' => 'active',
+        ];
+    }
+
+    private function signIn(User $user): void
+    {
+        $this->postJson('/api/v1/auth/login', [
+            'email' => $user->email,
+            'password' => 'password',
+        ])->assertOk();
+    }
+
+    private function userWithRole(string $slug): User
+    {
+        $user = User::factory()->create();
+        $role = Role::query()->where('slug', $slug)->firstOrFail();
+        $user->roles()->attach($role->id);
+
+        return $user;
+    }
+}

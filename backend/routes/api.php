@@ -1,0 +1,56 @@
+<?php
+
+use App\Catalog\CatalogRegistry;
+use App\Http\Controllers\AssetController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ReportController;
+use App\Http\Controllers\RoleController;
+use App\Http\Controllers\UserController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1')->group(function () {
+    Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
+    Route::post('auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:login');
+    Route::post('auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:login');
+
+    Route::middleware(['auth:sanctum', 'active'])->group(function () {
+        Route::post('auth/logout', [AuthController::class, 'logout']);
+        Route::get('auth/me', [AuthController::class, 'me']);
+        Route::put('auth/profile', [AuthController::class, 'updateProfile']);
+        Route::put('auth/password', [AuthController::class, 'updatePassword']);
+
+        Route::get('dashboard', DashboardController::class)->middleware('permission:dashboard,view');
+
+        Route::get('reports', [ReportController::class, 'index'])->middleware('permission:reports,view');
+        Route::get('reports/{type}', [ReportController::class, 'show'])->middleware('permission:reports,view');
+        Route::get('reports/{type}/export', [ReportController::class, 'export'])->middleware('permission:reports,export');
+
+        Route::get('roles', [RoleController::class, 'index'])->middleware('permission:users,view');
+
+        Route::get('users', [UserController::class, 'index'])->middleware('permission:users,view');
+        Route::post('users', [UserController::class, 'store'])->middleware('permission:users,create');
+        Route::get('users/{user}', [UserController::class, 'show'])->middleware('permission:users,view');
+        Route::put('users/{user}', [UserController::class, 'update'])->middleware('permission:users,edit');
+        Route::delete('users/{user}', [UserController::class, 'destroy'])->middleware('permission:users,delete');
+
+        Route::get('assets', [AssetController::class, 'index'])->middleware('permission:assets,view');
+        Route::get('assets/assignees', [AssetController::class, 'assignees'])->middleware('permission:assets,view');
+        Route::post('assets/reserve', [AssetController::class, 'reserve'])->middleware('permission:assets,create');
+        Route::get('assets/by-code/{code}', [AssetController::class, 'showByCode'])->middleware('permission:assets,view');
+        Route::post('assets', [AssetController::class, 'store'])->middleware('permission:assets,create');
+        Route::get('assets/{asset}', [AssetController::class, 'show'])->whereNumber('asset')->middleware('permission:assets,view');
+        Route::put('assets/{asset}', [AssetController::class, 'update'])->whereNumber('asset')->middleware('permission:assets,edit');
+        Route::delete('assets/{asset}', [AssetController::class, 'destroy'])->whereNumber('asset')->middleware('permission:assets,delete');
+
+        foreach (array_keys(CatalogRegistry::all()) as $catalog) {
+            $permission = CatalogRegistry::get($catalog)['permission'];
+            Route::get($catalog, [CatalogController::class, 'index'])->defaults('catalog', $catalog)->middleware("permission:{$permission},view");
+            Route::post($catalog, [CatalogController::class, 'store'])->defaults('catalog', $catalog)->middleware("permission:{$permission},create");
+            Route::get("{$catalog}/{id}", [CatalogController::class, 'show'])->defaults('catalog', $catalog)->whereNumber('id')->middleware("permission:{$permission},view");
+            Route::put("{$catalog}/{id}", [CatalogController::class, 'update'])->defaults('catalog', $catalog)->whereNumber('id')->middleware("permission:{$permission},edit");
+            Route::delete("{$catalog}/{id}", [CatalogController::class, 'destroy'])->defaults('catalog', $catalog)->whereNumber('id')->middleware("permission:{$permission},delete");
+        }
+    });
+});

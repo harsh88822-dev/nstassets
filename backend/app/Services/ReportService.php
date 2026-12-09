@@ -1,0 +1,871 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Asset;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class ReportService
+{
+    /**
+     * @return list<array{key: string, title: string, description: string, kind: string}>
+     */
+    public function catalog(): array
+    {
+        return [
+            [
+                'key' => 'inventory',
+                'title' => 'Overall inventory',
+                'description' => 'Every unit with full stored details, plus status and warranty totals.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'by-project',
+                'title' => 'Project-wise',
+                'description' => 'Every unit with full details, ordered by project.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'product-stock',
+                'title' => 'Product stock hierarchy',
+                'description' => 'Category → subcategory → brand → model → product with unit (serial) counts. Open any row to see all serials.',
+                'kind' => 'summary',
+            ],
+            [
+                'key' => 'by-product',
+                'title' => 'Product-wise',
+                'description' => 'Counts or full serial list by product type.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'by-model',
+                'title' => 'Model-wise',
+                'description' => 'Counts or full serial list by model.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'by-brand',
+                'title' => 'Brand-wise',
+                'description' => 'Counts or full serial list by brand.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'by-category',
+                'title' => 'Category-wise',
+                'description' => 'Counts or full serial list by category.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'by-location',
+                'title' => 'Location-wise',
+                'description' => 'Every unit with full details, ordered by location.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'by-status',
+                'title' => 'Status-wise',
+                'description' => 'Every unit with full details, ordered by status.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'by-customer',
+                'title' => 'Customer-wise',
+                'description' => 'Every unit with full details, ordered by customer.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'warranty',
+                'title' => 'Warranty and expiry',
+                'description' => 'Full unit records with warranty status and days remaining.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'assignments',
+                'title' => 'Assignments',
+                'description' => 'Every unit with full details, ordered by assignee.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'register',
+                'title' => 'Asset register',
+                'description' => 'Complete stored fields for every unit.',
+                'kind' => 'rows',
+            ],
+            [
+                'key' => 'exceptions',
+                'title' => 'Data exceptions',
+                'description' => 'Incomplete or overridden unit records with full details.',
+                'kind' => 'rows',
+            ],
+        ];
+    }
+
+    /**
+     * @return array{meta: array<string, mixed>, columns: list<array{key: string, label: string}>, rows: list<array<string, mixed>>, summary?: array<string, mixed>}
+     */
+    public function run(string $type, Request $request, User $actor, bool $forExport = false): array
+    {
+        $definition = $this->definition($type);
+        $filters = $this->filters($request);
+        $base = $this->baseQuery($actor, $filters);
+
+        $view = ($filters['view'] ?? null) === 'units' ? 'units' : 'summary';
+
+        $result = match ($type) {
+            'inventory' => $this->inventory($base, $request, $forExport),
+            'product-stock' => $this->productStock($base),
+            'by-project' => $this->dimensionReport(
+                $base,
+                $request,
+                $forExport,
+                $view,
+                'projects',
+                'assets.project_id',
+                'projects.name',
+                'Project',
+                'project_id',
+                ['projects' => ['projects.id', '=', 'assets.project_id']],
+                ['projects.name', 'assets.asset_code'],
+            ),
+            'by-product' => $this->dimensionReport(
+                $base,
+                $request,
+                $forExport,
+                $view,
+                'product_types',
+                'assets.product_type_id',
+                'product_types.name',
+                'Product type',
+                'product_type_id',
+                ['product_types' => ['product_types.id', '=', 'assets.product_type_id']],
+                ['product_types.name', 'assets.asset_code'],
+                extraSelect: ['product_types.product_number as product_number'],
+                extraColumns: [['key' => 'product_number', 'label' => 'Product number']],
+            ),
+            'by-model' => $this->dimensionReport(
+                $base,
+                $request,
+                $forExport,
+                $view,
+                'models',
+                'assets.model_id',
+                'models.name',
+                'Model',
+                'model_id',
+                ['models' => ['models.id', '=', 'assets.model_id']],
+                ['models.name', 'assets.asset_code'],
+            ),
+            'by-brand' => $this->dimensionReport(
+                $base,
+                $request,
+                $forExport,
+                $view,
+                'manufacturers',
+                'assets.manufacturer_id',
+                'manufacturers.name',
+                'Brand',
+                'manufacturer_id',
+                ['manufacturers' => ['manufacturers.id', '=', 'assets.manufacturer_id']],
+                ['manufacturers.name', 'assets.asset_code'],
+            ),
+            'by-category' => $this->dimensionReport(
+                $base,
+                $request,
+                $forExport,
+                $view,
+                'categories',
+                'assets.category_id',
+                'categories.name',
+                'Category',
+                'category_id',
+                ['categories' => ['categories.id', '=', 'assets.category_id']],
+                ['categories.name', 'assets.asset_code'],
+            ),
+            'by-location' => $this->dimensionReport(
+                $base,
+                $request,
+                $forExport,
+                $view,
+                'locations',
+                'assets.location_id',
+                'locations.name',
+                'Location',
+                'location_id',
+                ['locations' => ['locations.id', '=', 'assets.location_id']],
+                ['locations.name', 'assets.asset_code'],
+            ),
+            'by-status' => $this->dimensionReport(
+                $base,
+                $request,
+                $forExport,
+                $view,
+                'asset_statuses',
+                'assets.asset_status_id',
+                'asset_statuses.name',
+                'Status',
+                'asset_status_id',
+                ['asset_statuses' => ['asset_statuses.id', '=', 'assets.asset_status_id']],
+                ['asset_statuses.name', 'assets.asset_code'],
+            ),
+            'by-customer' => $this->dimensionReport(
+                $base,
+                $request,
+                $forExport,
+                $view,
+                'customers',
+                'assets.customer_id',
+                'customers.name',
+                'Customer',
+                'customer_id',
+                ['customers' => ['customers.id', '=', 'assets.customer_id']],
+                ['customers.name', 'assets.asset_code'],
+            ),
+            'warranty' => $this->warranty($base, $filters, $request, $forExport),
+            'assignments' => $this->dimensionReport(
+                $base,
+                $request,
+                $forExport,
+                $view,
+                'users',
+                'assets.assigned_to',
+                'users.name',
+                'Assigned to',
+                'assigned_to',
+                ['users' => ['users.id', '=', 'assets.assigned_to']],
+                ['users.name', 'assets.asset_code'],
+            ),
+            'register' => $this->unitReport($base, $request, $forExport, ['assets.id']),
+            'exceptions' => $this->exceptions($base, $filters, $request, $forExport),
+            default => throw ValidationException::withMessages([
+                'type' => 'Unknown report.',
+            ]),
+        };
+
+        return $result + ['meta' => [
+            'key' => $definition['key'],
+            'title' => $definition['title'],
+            'description' => $definition['description'],
+            'kind' => $definition['kind'],
+            'view' => in_array($type, ['inventory', 'register', 'warranty', 'exceptions', 'product-stock'], true) ? null : $view,
+            'filters' => $filters,
+            'generated_at' => now()->toIso8601String(),
+        ]];
+    }
+
+    public function export(string $type, Request $request, User $actor): StreamedResponse
+    {
+        $result = $this->run($type, $request, $actor, true);
+        $filename = 'nst-'.$type.'-'.now()->format('Ymd-His').'.csv';
+        $columns = $result['columns'];
+        $rows = $result['rows'];
+
+        return response()->streamDownload(function () use ($columns, $rows): void {
+            $handle = fopen('php://output', 'w');
+            if ($handle === false) {
+                return;
+            }
+
+            fputcsv($handle, array_map(fn (array $column): string => $column['label'], $columns));
+            foreach ($rows as $row) {
+                fputcsv($handle, array_map(
+                    fn (array $column): string => $this->csvValue($row[$column['key']] ?? null),
+                    $columns,
+                ));
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * @return array{key: string, title: string, description: string, kind: string}
+     */
+    private function definition(string $type): array
+    {
+        foreach ($this->catalog() as $item) {
+            if ($item['key'] === $type) {
+                return $item;
+            }
+        }
+
+        throw ValidationException::withMessages([
+            'type' => 'Unknown report.',
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function filters(Request $request): array
+    {
+        $validated = $request->validate([
+            'project_id' => ['nullable', 'integer', 'exists:projects,id'],
+            'location_id' => ['nullable', 'integer', 'exists:locations,id'],
+            'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
+            'manufacturer_id' => ['nullable', 'integer', 'exists:manufacturers,id'],
+            'category_id' => ['nullable', 'integer', 'exists:categories,id'],
+            'subcategory_id' => ['nullable', 'integer', 'exists:subcategories,id'],
+            'model_id' => ['nullable', 'integer', 'exists:models,id'],
+            'product_type_id' => ['nullable', 'integer', 'exists:product_types,id'],
+            'asset_status_id' => ['nullable', 'integer', 'exists:asset_statuses,id'],
+            'view' => ['nullable', 'in:summary,units'],
+            'warranty' => ['nullable', 'in:expired,expiring,active,none'],
+            'days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'exception' => ['nullable', 'in:missing_warranty,missing_purchase,missing_customer,serial_override'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
+        ]);
+
+        return array_filter($validated, fn ($value) => $value !== null && $value !== '');
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return Builder<Asset>
+     */
+    private function baseQuery(User $actor, array $filters): Builder
+    {
+        $query = Asset::query()->visibleTo($actor);
+
+        foreach ([
+            'project_id',
+            'location_id',
+            'customer_id',
+            'manufacturer_id',
+            'category_id',
+            'subcategory_id',
+            'model_id',
+            'product_type_id',
+            'asset_status_id',
+        ] as $field) {
+            if (isset($filters[$field])) {
+                $query->where("assets.{$field}", (int) $filters[$field]);
+            }
+        }
+
+        return $query;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function assetRelations(): array
+    {
+        return [
+            'productType:id,name,product_number',
+            'manufacturer:id,name',
+            'equipmentModel:id,name',
+            'category:id,name',
+            'subcategory:id,name',
+            'project:id,name,code',
+            'location:id,name',
+            'customer:id,name',
+            'contract:id,contract_number',
+            'assetStatus:id,name',
+            'assignedUser:id,name',
+        ];
+    }
+
+    /**
+     * @param  list<array{key: string, label: string}>  $extra
+     * @return list<array{key: string, label: string}>
+     */
+    private function fullColumns(array $extra = []): array
+    {
+        return array_merge($extra, [
+            ['key' => 'asset_code', 'label' => 'Asset ID'],
+            ['key' => 'qr_reference', 'label' => 'QR reference'],
+            ['key' => 'serial_number', 'label' => 'Serial number'],
+            ['key' => 'product', 'label' => 'Product'],
+            ['key' => 'product_number', 'label' => 'Product number'],
+            ['key' => 'category', 'label' => 'Category'],
+            ['key' => 'subcategory', 'label' => 'Subcategory'],
+            ['key' => 'brand', 'label' => 'Brand'],
+            ['key' => 'model', 'label' => 'Model'],
+            ['key' => 'project', 'label' => 'Project'],
+            ['key' => 'project_code', 'label' => 'Project code'],
+            ['key' => 'location', 'label' => 'Location'],
+            ['key' => 'customer', 'label' => 'Customer'],
+            ['key' => 'contract', 'label' => 'Contract number'],
+            ['key' => 'status', 'label' => 'Status'],
+            ['key' => 'assignee', 'label' => 'Assigned to'],
+            ['key' => 'warranty_start', 'label' => 'Warranty start'],
+            ['key' => 'warranty_end', 'label' => 'Warranty end'],
+            ['key' => 'warranty_status', 'label' => 'Warranty status'],
+            ['key' => 'purchase_date', 'label' => 'Purchase date'],
+            ['key' => 'purchase_cost', 'label' => 'Purchase cost'],
+            ['key' => 'installation_date', 'label' => 'Installation date'],
+            ['key' => 'last_maintenance_date', 'label' => 'Last maintenance'],
+            ['key' => 'ip_address', 'label' => 'IP address'],
+            ['key' => 'mac_address', 'label' => 'MAC address'],
+            ['key' => 'hostname', 'label' => 'Hostname'],
+            ['key' => 'network_type', 'label' => 'Network type'],
+            ['key' => 'rack_number', 'label' => 'Rack'],
+            ['key' => 'cabinet_number', 'label' => 'Cabinet'],
+            ['key' => 'port_number', 'label' => 'Port'],
+            ['key' => 'device_configuration', 'label' => 'Device configuration'],
+            ['key' => 'description', 'label' => 'Description'],
+            ['key' => 'remarks', 'label' => 'Remarks'],
+            ['key' => 'serial_duplicate_override', 'label' => 'Serial override'],
+            ['key' => 'serial_override_reason', 'label' => 'Serial override reason'],
+            ['key' => 'created_at', 'label' => 'Created at'],
+            ['key' => 'updated_at', 'label' => 'Updated at'],
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $extra
+     * @return array<string, mixed>
+     */
+    private function fullRow(Asset $asset, array $extra = []): array
+    {
+        return array_merge($extra, [
+            'asset_code' => $asset->asset_code,
+            'qr_reference' => $asset->qr_reference,
+            'serial_number' => $asset->serial_number,
+            'product' => $asset->productType?->name,
+            'product_number' => $asset->productType?->product_number,
+            'category' => $asset->category?->name,
+            'subcategory' => $asset->subcategory?->name,
+            'brand' => $asset->manufacturer?->name,
+            'model' => $asset->equipmentModel?->name,
+            'project' => $asset->project?->name,
+            'project_code' => $asset->project?->code,
+            'location' => $asset->location?->name,
+            'customer' => $asset->customer?->name,
+            'contract' => $asset->contract?->contract_number,
+            'status' => $asset->assetStatus?->name,
+            'assignee' => $asset->assignedUser?->name,
+            'warranty_start' => $asset->warranty_start?->toDateString(),
+            'warranty_end' => $asset->warranty_end?->toDateString(),
+            'warranty_status' => $this->warrantyStatus($asset->warranty_end),
+            'purchase_date' => $asset->purchase_date?->toDateString(),
+            'purchase_cost' => $asset->purchase_cost,
+            'installation_date' => $asset->installation_date?->toDateString(),
+            'last_maintenance_date' => $asset->last_maintenance_date?->toDateString(),
+            'ip_address' => $asset->ip_address,
+            'mac_address' => $asset->mac_address,
+            'hostname' => $asset->hostname,
+            'network_type' => $asset->network_type,
+            'rack_number' => $asset->rack_number,
+            'cabinet_number' => $asset->cabinet_number,
+            'port_number' => $asset->port_number,
+            'device_configuration' => $asset->device_configuration,
+            'description' => $asset->description,
+            'remarks' => $asset->remarks,
+            'serial_duplicate_override' => $asset->serial_duplicate_override ? 'yes' : 'no',
+            'serial_override_reason' => $asset->serial_override_reason,
+            'created_at' => $asset->created_at?->toDateTimeString(),
+            'updated_at' => $asset->updated_at?->toDateTimeString(),
+        ]);
+    }
+
+    /**
+     * @param  Builder<Asset>  $base
+     * @return array{columns: list<array{key: string, label: string}>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
+     */
+    private function inventory(Builder $base, Request $request, bool $forExport): array
+    {
+        $today = Carbon::now()->toDateString();
+        $expiringUntil = Carbon::now()->addDays(90)->toDateString();
+        $withWarranty = (clone $base)->whereNotNull('warranty_end');
+
+        $result = $this->unitReport($base, $request, $forExport, ['assets.id']);
+        $result['summary'] = array_merge($result['summary'], [
+            'expired_warranty' => (clone $withWarranty)->whereDate('warranty_end', '<', $today)->count(),
+            'expiring_90' => (clone $withWarranty)->whereBetween('warranty_end', [$today, $expiringUntil])->count(),
+            'no_warranty' => (clone $base)->whereNull('warranty_end')->count(),
+            'unassigned' => (clone $base)->whereNull('assigned_to')->count(),
+            'no_customer' => (clone $base)->whereNull('customer_id')->count(),
+        ]);
+
+        return $result;
+    }
+
+    /**
+     * @param  Builder<Asset>  $base
+     * @return array{columns: list<array{key: string, label: string}>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
+     */
+    private function productStock(Builder $base): array
+    {
+        $rows = (clone $base)
+            ->leftJoin('categories', 'categories.id', '=', 'assets.category_id')
+            ->leftJoin('subcategories', 'subcategories.id', '=', 'assets.subcategory_id')
+            ->leftJoin('manufacturers', 'manufacturers.id', '=', 'assets.manufacturer_id')
+            ->leftJoin('models', 'models.id', '=', 'assets.model_id')
+            ->leftJoin('product_types', 'product_types.id', '=', 'assets.product_type_id')
+            ->select(
+                'assets.category_id',
+                DB::raw("coalesce(categories.name, 'Unassigned') as category"),
+                'assets.subcategory_id',
+                DB::raw("coalesce(subcategories.name, '—') as subcategory"),
+                'assets.manufacturer_id',
+                DB::raw("coalesce(manufacturers.name, '—') as brand"),
+                'assets.model_id',
+                DB::raw("coalesce(models.name, '—') as model"),
+                'assets.product_type_id',
+                DB::raw("coalesce(product_types.name, 'Unassigned') as product"),
+                'product_types.product_number as product_number',
+                DB::raw('count(*) as units'),
+            )
+            ->groupBy(
+                'assets.category_id',
+                'categories.name',
+                'assets.subcategory_id',
+                'subcategories.name',
+                'assets.manufacturer_id',
+                'manufacturers.name',
+                'assets.model_id',
+                'models.name',
+                'assets.product_type_id',
+                'product_types.name',
+                'product_types.product_number',
+            )
+            ->orderBy('category')
+            ->orderBy('subcategory')
+            ->orderBy('brand')
+            ->orderBy('model')
+            ->orderBy('product')
+            ->get()
+            ->map(fn ($row): array => [
+                'category_id' => $row->category_id,
+                'category' => $row->category,
+                'subcategory_id' => $row->subcategory_id,
+                'subcategory' => $row->subcategory,
+                'manufacturer_id' => $row->manufacturer_id,
+                'brand' => $row->brand,
+                'model_id' => $row->model_id,
+                'model' => $row->model,
+                'product_type_id' => $row->product_type_id,
+                'product' => $row->product,
+                'product_number' => $row->product_number,
+                'units' => (int) $row->units,
+            ])
+            ->values()
+            ->all();
+
+        return [
+            'columns' => [
+                ['key' => 'category', 'label' => 'Category'],
+                ['key' => 'subcategory', 'label' => 'Subcategory'],
+                ['key' => 'brand', 'label' => 'Brand'],
+                ['key' => 'model', 'label' => 'Model'],
+                ['key' => 'product', 'label' => 'Product type'],
+                ['key' => 'product_number', 'label' => 'Product number'],
+                ['key' => 'units', 'label' => 'Units (serials)'],
+            ],
+            'rows' => $rows,
+            'summary' => [
+                'total_units' => (clone $base)->count(),
+                'product_lines' => count($rows),
+            ],
+        ];
+    }
+
+    /**
+     * @param  Builder<Asset>  $base
+     * @param  array<string, array{0: string, 1: string, 2: string}>  $joins
+     * @param  list<string>  $orderBy
+     * @param  list<string>  $extraSelect
+     * @param  list<array{key: string, label: string}>  $extraColumns
+     * @return array{columns: list<array{key: string, label: string}>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
+     */
+    private function dimensionReport(
+        Builder $base,
+        Request $request,
+        bool $forExport,
+        string $view,
+        string $table,
+        string $foreignKey,
+        string $labelColumn,
+        string $labelHeader,
+        string $filterKey,
+        array $joins,
+        array $orderBy,
+        array $extraSelect = [],
+        array $extraColumns = [],
+    ): array {
+        if ($view === 'units') {
+            return $this->unitReport($base, $request, $forExport, $orderBy, $joins);
+        }
+
+        $groupExtras = array_map(
+            fn (string $expression): string => str_contains($expression, ' as ')
+                ? trim(explode(' as ', $expression)[0])
+                : $expression,
+            $extraSelect,
+        );
+
+        $query = (clone $base);
+        foreach ($joins as $joinTable => $parts) {
+            $query->leftJoin($joinTable, $parts[0], $parts[1], $parts[2]);
+        }
+
+        $rows = $query
+            ->select(array_merge([
+                DB::raw("{$foreignKey} as filter_id"),
+                DB::raw("{$labelColumn} as label"),
+                DB::raw('count(*) as units'),
+            ], $extraSelect))
+            ->groupBy(array_merge([$foreignKey, $labelColumn], $groupExtras))
+            ->orderByDesc('units')
+            ->orderBy('label')
+            ->get()
+            ->map(function ($row) use ($filterKey, $extraColumns): array {
+                $mapped = [
+                    'filter_key' => $filterKey,
+                    'filter_id' => $row->filter_id,
+                    'label' => $row->label ?: 'Unassigned',
+                    'units' => (int) $row->units,
+                ];
+                foreach ($extraColumns as $column) {
+                    $mapped[$column['key']] = $row->{$column['key']} ?? null;
+                }
+
+                return $mapped;
+            })
+            ->values()
+            ->all();
+
+        return [
+            'columns' => array_merge(
+                [['key' => 'label', 'label' => $labelHeader]],
+                $extraColumns,
+                [['key' => 'units', 'label' => 'Units (serials)']],
+            ),
+            'rows' => $rows,
+            'summary' => [
+                'total_units' => (clone $base)->count(),
+                'groups' => count($rows),
+            ],
+        ];
+    }
+
+    /**
+     * @param  Builder<Asset>  $base
+     * @param  list<string>  $orderBy
+     * @param  array<string, array{0: string, 1: string, 2: string}>  $joins
+     * @return array{columns: list<array{key: string, label: string}>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
+     */
+    private function unitReport(Builder $base, Request $request, bool $forExport, array $orderBy, array $joins = []): array
+    {
+        $query = (clone $base)->with($this->assetRelations());
+
+        foreach ($joins as $table => $parts) {
+            $query->leftJoin($table, $parts[0], $parts[1], $parts[2]);
+        }
+
+        if ($joins !== []) {
+            $query->select('assets.*');
+        }
+
+        foreach ($orderBy as $column) {
+            $direction = $column === 'assets.id' ? 'desc' : 'asc';
+            $query->orderByRaw("{$column} is null")->orderBy($column, $direction);
+        }
+
+        return $this->paginateUnits($query, $request, $forExport);
+    }
+
+    /**
+     * @param  Builder<Asset>  $base
+     * @param  array<string, mixed>  $filters
+     * @return array{columns: list<array{key: string, label: string}>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
+     */
+    private function warranty(Builder $base, array $filters, Request $request, bool $forExport): array
+    {
+        $days = (int) ($filters['days'] ?? 90);
+        $today = now()->startOfDay();
+        $until = $today->copy()->addDays($days);
+        $status = $filters['warranty'] ?? null;
+
+        $query = (clone $base)->with($this->assetRelations());
+
+        if ($status === 'none') {
+            $query->whereNull('warranty_end');
+        } elseif ($status === 'expired') {
+            $query->whereNotNull('warranty_end')->whereDate('warranty_end', '<', $today->toDateString());
+        } elseif ($status === 'expiring') {
+            $query->whereNotNull('warranty_end')->whereBetween('warranty_end', [$today->toDateString(), $until->toDateString()]);
+        } elseif ($status === 'active') {
+            $query->whereNotNull('warranty_end')->whereDate('warranty_end', '>', $until->toDateString());
+        }
+
+        $query->orderByRaw('warranty_end is null')->orderBy('warranty_end')->orderBy('asset_code');
+
+        $withWarranty = (clone $base)->whereNotNull('warranty_end');
+        $result = $this->paginateUnits($query, $request, $forExport, [
+            ['key' => 'days_remaining', 'label' => 'Days remaining'],
+        ], function (Asset $asset) use ($today, $days): array {
+            $remaining = null;
+            if ($asset->warranty_end) {
+                $end = $asset->warranty_end->copy()->startOfDay();
+                $remaining = (int) $today->diffInDays($end);
+                if ($end->lt($today)) {
+                    $remaining *= -1;
+                }
+            }
+
+            return [
+                'days_remaining' => $remaining,
+                'warranty_status' => $this->warrantyStatus($asset->warranty_end, $days),
+            ];
+        });
+
+        $result['summary'] = array_merge($result['summary'], [
+            'expired' => (clone $withWarranty)->whereDate('warranty_end', '<', $today->toDateString())->count(),
+            'expiring' => (clone $withWarranty)->whereBetween('warranty_end', [$today->toDateString(), $until->toDateString()])->count(),
+            'active' => (clone $withWarranty)->whereDate('warranty_end', '>', $until->toDateString())->count(),
+            'none' => (clone $base)->whereNull('warranty_end')->count(),
+        ]);
+
+        return $result;
+    }
+
+    /**
+     * @param  Builder<Asset>  $base
+     * @param  array<string, mixed>  $filters
+     * @return array{columns: list<array{key: string, label: string}>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
+     */
+    private function exceptions(Builder $base, array $filters, Request $request, bool $forExport): array
+    {
+        $exception = $filters['exception'] ?? null;
+        $query = (clone $base)->with($this->assetRelations());
+
+        if ($exception === 'missing_warranty') {
+            $query->whereNull('warranty_end');
+        } elseif ($exception === 'missing_purchase') {
+            $query->whereNull('purchase_date');
+        } elseif ($exception === 'missing_customer') {
+            $query->whereNull('customer_id');
+        } elseif ($exception === 'serial_override') {
+            $query->where('serial_duplicate_override', true);
+        } else {
+            $query->where(function (Builder $builder): void {
+                $builder->whereNull('warranty_end')
+                    ->orWhereNull('purchase_date')
+                    ->orWhereNull('customer_id')
+                    ->orWhere('serial_duplicate_override', true);
+            });
+        }
+
+        $query->orderByDesc('id');
+
+        $result = $this->paginateUnits($query, $request, $forExport, [
+            ['key' => 'issues', 'label' => 'Issues'],
+        ], function (Asset $asset): array {
+            $issues = [];
+            if ($asset->warranty_end === null) {
+                $issues[] = 'Missing warranty end';
+            }
+            if ($asset->purchase_date === null) {
+                $issues[] = 'Missing purchase date';
+            }
+            if ($asset->customer_id === null) {
+                $issues[] = 'Missing customer';
+            }
+            if ($asset->serial_duplicate_override) {
+                $issues[] = 'Serial override'.($asset->serial_override_reason ? ': '.$asset->serial_override_reason : '');
+            }
+
+            return ['issues' => implode('; ', $issues)];
+        });
+
+        $result['summary'] = array_merge($result['summary'], [
+            'missing_warranty' => (clone $base)->whereNull('warranty_end')->count(),
+            'missing_purchase' => (clone $base)->whereNull('purchase_date')->count(),
+            'missing_customer' => (clone $base)->whereNull('customer_id')->count(),
+            'serial_override' => (clone $base)->where('serial_duplicate_override', true)->count(),
+        ]);
+
+        return $result;
+    }
+
+    /**
+     * @param  Builder<Asset>  $query
+     * @param  list<array{key: string, label: string}>  $extraColumns
+     * @param  (callable(Asset): array<string, mixed>)|null  $extraRow
+     * @return array{columns: list<array{key: string, label: string}>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
+     */
+    private function paginateUnits(Builder $query, Request $request, bool $forExport, array $extraColumns = [], ?callable $extraRow = null): array
+    {
+        $columns = $this->fullColumns($extraColumns);
+
+        if ($forExport) {
+            $assets = $query->limit(10000)->get();
+            $rows = $assets->map(function (Asset $asset) use ($extraRow): array {
+                $extra = $extraRow ? $extraRow($asset) : [];
+
+                return $this->fullRow($asset, $extra);
+            })->values()->all();
+
+            return [
+                'columns' => $columns,
+                'rows' => $rows,
+                'summary' => ['total' => count($rows)],
+            ];
+        }
+
+        $perPage = min(200, max(1, (int) $request->integer('per_page', 50)));
+        $page = max(1, (int) $request->integer('page', 1));
+        $paginator = $query->paginate($perPage, ['assets.*'], 'page', $page);
+
+        $rows = collect($paginator->items())->map(function (Asset $asset) use ($extraRow): array {
+            $extra = $extraRow ? $extraRow($asset) : [];
+
+            return $this->fullRow($asset, $extra);
+        })->values()->all();
+
+        return [
+            'columns' => $columns,
+            'rows' => $rows,
+            'summary' => [
+                'total' => $paginator->total(),
+                'page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+            ],
+        ];
+    }
+
+    private function warrantyStatus(mixed $end, int $days = 90): string
+    {
+        if ($end === null) {
+            return 'none';
+        }
+
+        $date = Carbon::parse($end)->startOfDay();
+        $today = now()->startOfDay();
+
+        if ($date->lt($today)) {
+            return 'expired';
+        }
+
+        if ($date->lte($today->copy()->addDays($days))) {
+            return 'expiring';
+        }
+
+        return 'active';
+    }
+
+    private function csvValue(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'yes' : 'no';
+        }
+
+        return (string) $value;
+    }
+}

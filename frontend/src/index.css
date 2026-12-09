@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --color-ink: #1c1917;
+  --color-paper: #f3efe8;
+  --color-card: #fffcf8;
+  --color-line: #e4dcd2;
+  --color-muted: #6f675f;
+  --color-danger: #8f2d2d;
+}
+
+.dark {
+  --color-ink: #f6f3ee;
+  --color-paper: #141311;
+  --color-card: #1e1c1a;
+  --color-line: #4e463f;
+  --color-muted: #b7aea4;
+  --color-danger: #e7b4b4;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+input[type='search'] {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+input[type='search']::-webkit-search-decoration,
+input[type='search']::-webkit-search-cancel-button,
+input[type='search']::-webkit-search-results-button,
+input[type='search']::-webkit-search-results-decoration {
+  display: none;
+}
