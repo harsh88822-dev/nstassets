@@ -34,8 +34,8 @@ class ReportService
             [
                 'key' => 'product-stock',
                 'title' => 'Product stock hierarchy',
-                'description' => 'Category → subcategory → brand → model → product with unit (serial) counts. Open any row to see all serials.',
-                'kind' => 'summary',
+                'description' => 'Category → brand → model → product, with every serial and full unit details.',
+                'kind' => 'rows',
             ],
             [
                 'key' => 'by-product',
@@ -115,11 +115,28 @@ class ReportService
         $filters = $this->filters($request);
         $base = $this->baseQuery($actor, $filters);
 
-        $view = ($filters['view'] ?? null) === 'units' ? 'units' : 'summary';
+        $defaultView = $type === 'product-stock' ? 'units' : 'summary';
+        $view = ($filters['view'] ?? $defaultView) === 'units' ? 'units' : 'summary';
 
         $result = match ($type) {
             'inventory' => $this->inventory($base, $request, $forExport),
-            'product-stock' => $this->productStock($base),
+            'product-stock' => $view === 'summary'
+                ? $this->productStock($base)
+                : $this->unitReport($base, $request, $forExport, [
+                    'categories.name',
+                    'subcategories.name',
+                    'manufacturers.name',
+                    'models.name',
+                    'product_types.name',
+                    'assets.serial_number',
+                    'assets.asset_code',
+                ], [
+                    'categories' => ['categories.id', '=', 'assets.category_id'],
+                    'subcategories' => ['subcategories.id', '=', 'assets.subcategory_id'],
+                    'manufacturers' => ['manufacturers.id', '=', 'assets.manufacturer_id'],
+                    'models' => ['models.id', '=', 'assets.model_id'],
+                    'product_types' => ['product_types.id', '=', 'assets.product_type_id'],
+                ]),
             'by-project' => $this->dimensionReport(
                 $base,
                 $request,
@@ -252,7 +269,7 @@ class ReportService
             'title' => $definition['title'],
             'description' => $definition['description'],
             'kind' => $definition['kind'],
-            'view' => in_array($type, ['inventory', 'register', 'warranty', 'exceptions', 'product-stock'], true) ? null : $view,
+            'view' => in_array($type, ['inventory', 'register', 'warranty', 'exceptions'], true) ? null : $view,
             'filters' => $filters,
             'generated_at' => now()->toIso8601String(),
         ]];

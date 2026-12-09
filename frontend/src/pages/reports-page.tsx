@@ -56,13 +56,14 @@ const emptyFilters: Filters = {
   model_id: '',
   product_type_id: '',
   asset_status_id: '',
-  view: 'summary',
+  view: '',
   warranty: '',
   days: '90',
   exception: '',
 }
 
 const viewToggleReports = new Set([
+  'product-stock',
   'by-project',
   'by-product',
   'by-model',
@@ -73,6 +74,8 @@ const viewToggleReports = new Set([
   'by-customer',
   'assignments',
 ])
+
+const defaultUnitsReports = new Set(['product-stock'])
 
 function useDropdown(path: string | null): Option[] {
   const [options, setOptions] = useState<Option[]>([])
@@ -100,7 +103,6 @@ function buildQuery(filters: Filters, page?: number): string {
   const params = new URLSearchParams()
   Object.entries(filters).forEach(([key, value]) => {
     if (!value) return
-    if (key === 'view' && value === 'summary') return
     params.set(key, value)
   })
   if (page) params.set('page', String(page))
@@ -140,7 +142,13 @@ async function downloadCsv(path: string, filename: string) {
   URL.revokeObjectURL(url)
 }
 
-function filtersFromParams(params: URLSearchParams): Filters {
+function defaultViewFor(type: string): string {
+  if (defaultUnitsReports.has(type)) return 'units'
+  if (viewToggleReports.has(type)) return 'summary'
+  return ''
+}
+
+function filtersFromParams(params: URLSearchParams, type = ''): Filters {
   return {
     ...emptyFilters,
     project_id: params.get('project_id') ?? '',
@@ -152,7 +160,7 @@ function filtersFromParams(params: URLSearchParams): Filters {
     model_id: params.get('model_id') ?? '',
     product_type_id: params.get('product_type_id') ?? '',
     asset_status_id: params.get('asset_status_id') ?? '',
-    view: params.get('view') ?? 'summary',
+    view: params.get('view') ?? defaultViewFor(type),
     warranty: params.get('warranty') ?? '',
     days: params.get('days') ?? '90',
     exception: params.get('exception') ?? '',
@@ -209,8 +217,8 @@ export function ReportDetailPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const { can } = useAuth()
-  const [filters, setFilters] = useState<Filters>(() => filtersFromParams(params))
-  const [applied, setApplied] = useState(filters)
+  const [filters, setFilters] = useState<Filters>(() => filtersFromParams(params, type))
+  const [applied, setApplied] = useState(() => filtersFromParams(params, type))
   const [page, setPage] = useState(Number(params.get('page') || 1))
   const [report, setReport] = useState<ReportPayload | null>(null)
   const [error, setError] = useState('')
@@ -228,15 +236,17 @@ export function ReportDetailPage() {
   const statuses = useDropdown('/api/v1/asset-statuses?dropdown=1')
 
   const supportsViewToggle = viewToggleReports.has(type)
-  const showingUnits = !supportsViewToggle || applied.view === 'units' || type === 'inventory' || type === 'register' || type === 'warranty' || type === 'exceptions'
+  const activeView = applied.view || defaultViewFor(type)
+  const showingUnits = !supportsViewToggle || activeView === 'units' || type === 'inventory' || type === 'register' || type === 'warranty' || type === 'exceptions'
   const query = useMemo(() => {
     const next = { ...applied }
     if (!supportsViewToggle) next.view = ''
+    else if (!next.view) next.view = defaultViewFor(type)
     if (supportsViewToggle && next.view === 'summary') {
       return buildQuery(next)
     }
     return buildQuery(next, page)
-  }, [applied, page, supportsViewToggle])
+  }, [applied, page, supportsViewToggle, type])
 
   useEffect(() => {
     if (!type || !can('reports.view')) return
@@ -267,7 +277,6 @@ export function ReportDetailPage() {
     const next = new URLSearchParams()
     Object.entries(nextFilters).forEach(([key, value]) => {
       if (!value) return
-      if (key === 'view' && value === 'summary') return
       next.set(key, value)
     })
     if (nextPage > 1) next.set('page', String(nextPage))
@@ -281,11 +290,11 @@ export function ReportDetailPage() {
   }
 
   function clearFilters() {
-    const reset = { ...emptyFilters, view: supportsViewToggle ? 'summary' : '' }
+    const reset = { ...emptyFilters, view: defaultViewFor(type) }
     setFilters(reset)
     setApplied(reset)
     setPage(1)
-    setParams({})
+    setParams(reset.view ? new URLSearchParams({ view: reset.view }) : {})
   }
 
   function setView(view: 'summary' | 'units') {
@@ -359,10 +368,10 @@ export function ReportDetailPage() {
         <div className="flex flex-wrap gap-2">
           {supportsViewToggle && (
             <>
-              <Button type="button" variant={applied.view !== 'units' ? 'primary' : 'secondary'} onClick={() => setView('summary')}>
+              <Button type="button" variant={activeView !== 'units' ? 'primary' : 'secondary'} onClick={() => setView('summary')}>
                 Counts
               </Button>
-              <Button type="button" variant={applied.view === 'units' ? 'primary' : 'secondary'} onClick={() => setView('units')}>
+              <Button type="button" variant={activeView === 'units' ? 'primary' : 'secondary'} onClick={() => setView('units')}>
                 All serials
               </Button>
             </>

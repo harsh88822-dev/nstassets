@@ -69,13 +69,19 @@ class ReportsTest extends TestCase
         $this->assertArrayHasKey('mac_address', $byProjectUnits['rows'][0]);
 
         $stock = $this->getJson('/api/v1/reports/product-stock')->assertOk()->json('data');
-        $this->assertSame(2, $stock['summary']['total_units']);
-        $this->assertSame(2, $stock['summary']['product_lines']);
-        $this->assertSame(1, $stock['rows'][0]['units']);
+        $this->assertSame(2, $stock['summary']['total']);
+        $this->assertCount(2, $stock['rows']);
+        $this->assertArrayHasKey('serial_number', $stock['rows'][0]);
+        $this->assertArrayHasKey('asset_code', $stock['rows'][0]);
         $this->assertArrayHasKey('category', $stock['rows'][0]);
         $this->assertArrayHasKey('model', $stock['rows'][0]);
         $this->assertArrayHasKey('product', $stock['rows'][0]);
-        $this->assertArrayHasKey('product_type_id', $stock['rows'][0]);
+        $this->assertArrayHasKey('mac_address', $stock['rows'][0]);
+
+        $stockSummary = $this->getJson('/api/v1/reports/product-stock?view=summary')->assertOk()->json('data');
+        $this->assertSame(2, $stockSummary['summary']['total_units']);
+        $this->assertSame(2, $stockSummary['summary']['product_lines']);
+        $this->assertSame(1, $stockSummary['rows'][0]['units']);
 
         $warranty = $this->getJson('/api/v1/reports/warranty?warranty=expired')->assertOk()->json('data');
         $this->assertCount(1, $warranty['rows']);
