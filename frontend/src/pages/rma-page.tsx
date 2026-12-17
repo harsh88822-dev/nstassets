@@ -7,7 +7,7 @@ import { ActionToolbar, IconActionLink } from '@/components/action-bar'
 import { DatePicker } from '@/components/date-picker'
 import { RecordList } from '@/components/record-list'
 import { Button, ButtonLink, ComboBox, Field, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note, Textarea } from '@/components/ui'
-import { api, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
+import { api, apiUrl, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { formatDate } from '@/lib/utils'
 
@@ -76,7 +76,7 @@ function useDropdown(path: string | null): { options: Option[]; loading: boolean
 
 async function downloadCsv(path: string, filename: string) {
   await ensureCsrf()
-  const response = await fetch(path, { credentials: 'include', headers: { Accept: 'text/csv' } })
+  const response = await fetch(apiUrl(path), { credentials: 'include', headers: { Accept: 'text/csv' } })
   if (!response.ok) throw new Error('Export failed')
   const blob = await response.blob()
   const url = URL.createObjectURL(blob)

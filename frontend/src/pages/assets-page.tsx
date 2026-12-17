@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { inactiveRowClass, isInactiveValue, RecordList, RowActions, rmaRowClass, StatusPill } from '@/components/record-list'
 import { Button, ButtonLink, Note } from '@/components/ui'
-import { ApiError, api, ensureCsrf } from '@/lib/api'
+import { ApiError, api, apiUrl, ensureCsrf } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { formatDate } from '@/lib/utils'
 
@@ -48,7 +48,7 @@ function warrantyLabel(status: string): string {
 
 async function downloadTemplate() {
   await ensureCsrf()
-  const response = await fetch('/api/v1/assets/import/template', {
+  const response = await fetch(apiUrl('/api/v1/assets/import/template'), {
     credentials: 'include',
     headers: { Accept: 'text/csv' },
   })

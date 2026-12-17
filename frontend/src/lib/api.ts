@@ -71,8 +71,16 @@ function xsrfToken(): string {
   return match ? decodeURIComponent(match[1]) : ''
 }
 
+export function apiUrl(path: string): string {
+  const base = import.meta.env.BASE_URL.replace(/\/$/, '')
+  if (!base) return path
+  const normalized = path.startsWith('/') ? path : `/${path}`
+  if (normalized === base || normalized.startsWith(`${base}/`)) return normalized
+  return `${base}${normalized}`
+}
+
 export async function ensureCsrf(): Promise<void> {
-  await fetch('/sanctum/csrf-cookie', { credentials: 'include' })
+  await fetch(apiUrl('/sanctum/csrf-cookie'), { credentials: 'include' })
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -86,7 +94,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     headers.set('X-XSRF-TOKEN', token)
   }
 
-  const response = await fetch(path, { ...options, headers, credentials: 'include' })
+  const response = await fetch(apiUrl(path), { ...options, headers, credentials: 'include' })
   if (response.status === 204) {
     return undefined as T
   }

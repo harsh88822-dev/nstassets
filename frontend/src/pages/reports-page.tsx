@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Button, ComboBox, Field, Input } from '@/components/ui'
-import { api, ensureCsrf } from '@/lib/api'
+import { api, apiUrl, ensureCsrf } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { formatDate, formatDateTime, looksLikeDateKey, looksLikeDateValue } from '@/lib/utils'
 
@@ -131,7 +131,7 @@ function cellValue(column: ReportColumn, value: string | number | null): string 
 
 async function downloadCsv(path: string, filename: string) {
   await ensureCsrf()
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     credentials: 'include',
     headers: { Accept: 'text/csv' },
   })
