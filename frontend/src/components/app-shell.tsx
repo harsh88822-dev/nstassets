@@ -131,7 +131,7 @@ export function AppShell() {
         )}
       >
         <div className="flex h-16 items-center gap-3 border-b border-line px-4">
-          <img src="/nst-logo.jpg" alt="NST" className="h-9 w-9 shrink-0 rounded-md bg-white object-contain" />
+          <img src={`${import.meta.env.BASE_URL}nst-logo.jpg`} alt="NST" className="h-9 w-9 shrink-0 rounded-md bg-white object-contain" />
           {showLabels && (
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-ink">NST Assets</p>

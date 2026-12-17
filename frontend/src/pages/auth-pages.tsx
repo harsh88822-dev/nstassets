@@ -10,7 +10,7 @@ function AuthCard({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex min-h-screen items-center justify-center px-4 py-10">
       <div className="w-full max-w-md rounded-2xl border border-line bg-card p-6 shadow-sm sm:p-8">
-        <img src="/nst-logo.jpg" alt="NST" className="mb-6 h-14 w-auto rounded-md bg-white" />
+        <img src={`${import.meta.env.BASE_URL}nst-logo.jpg`} alt="NST" className="mb-6 h-14 w-auto rounded-md bg-white" />
         <h1 className="text-2xl font-semibold tracking-tight text-ink">{title}</h1>
         <p className="mt-1 mb-6 text-sm text-muted">Central inventory for nst pvt. ltd.</p>
         {children}
