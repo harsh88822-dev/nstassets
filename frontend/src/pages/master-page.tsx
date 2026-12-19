@@ -23,7 +23,7 @@ type Page = {
   meta: { current_page: number; last_page: number; total: number }
 }
 
-type Option = { id: number; name: string }
+type Option = { id: number | string; name: string }
 
 
 function labelOf(singular: string): string {
@@ -32,7 +32,7 @@ function labelOf(singular: string): string {
 
 function fieldBucket(field: CatalogField): 'classification' | 'details' | 'status' {
   if (field.kind === 'status' || field.kind === 'boolean' || field.name === 'slug' || field.name === 'sort_order') return 'status'
-  if (field.source || field.locationParent || field.options) return 'classification'
+  if (field.source || field.locationParent || field.places || field.options || field.name === 'model') return 'classification'
   return 'details'
 }
 
@@ -75,6 +75,7 @@ function valuesFromRecord(fields: CatalogField[], record: CatalogRecord): Record
   for (const field of fields) {
     const raw = record[field.name]
     if (field.kind === 'boolean') values[field.name] = raw ? 'true' : 'false'
+    else if (raw && typeof raw === 'object' && 'name' in raw) values[field.name] = String((raw as { name?: unknown }).name ?? '')
     else if (raw == null) values[field.name] = ''
     else values[field.name] = String(raw)
   }
@@ -100,6 +101,10 @@ function payloadFrom(fields: CatalogField[], values: Record<string, string>): Re
     }
     if (field.source || field.locationParent) {
       payload[field.name] = value === '' ? null : Number(value)
+      continue
+    }
+    if (field.places) {
+      payload[field.name] = value === '' ? null : value
       continue
     }
     if (field.kind === 'status') {
@@ -246,7 +251,7 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
   }, [catalog, definition.fields, definition.singular, id])
 
   useEffect(() => {
-    const fields = definition.fields.filter((field) => field.source || field.locationParent)
+    const fields = definition.fields.filter((field) => field.source || field.locationParent || field.places)
     if (fields.length === 0) return
     let cancelled = false
 
@@ -254,6 +259,20 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
       const next: Record<string, Option[]> = {}
       await Promise.all(
         fields.map(async (field) => {
+          if (field.places) {
+            const params = new URLSearchParams({ kind: field.places })
+            if (field.filterBy) {
+              const selected = values[field.filterBy.field]
+              if (!selected) {
+                next[field.name] = []
+                return
+              }
+              params.set(field.filterBy.param, selected)
+            }
+            const response = await api<{ data: Option[] }>(`/api/v1/locations/places?${params.toString()}`)
+            next[field.name] = response.data
+            return
+          }
           const params = new URLSearchParams({ dropdown: '1' })
           if (field.locationParent) {
             const parentType = LOCATION_PARENTS[values.type ?? '']
@@ -323,6 +342,10 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
       const current = related as Option
       if (!list.some((item) => item.id === current.id)) return [current, ...list]
     }
+    const currentValue = values[field.name]
+    if (field.places && currentValue && !list.some((item) => String(item.id) === currentValue)) {
+      return [{ id: currentValue, name: currentValue }, ...list]
+    }
     return list
   }
 
@@ -338,7 +361,7 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
       const value = values[field.name] ?? ''
       if (value.trim() === '') {
         const label = field.label.toLowerCase()
-        local[field.name] = field.kind === 'select' || field.kind === 'status' || Boolean(field.source)
+        local[field.name] = field.kind === 'select' || field.kind === 'status' || Boolean(field.source) || Boolean(field.places)
           ? `Select ${label === 'status' ? 'Active or Inactive' : `a ${label}`}.`
           : `Enter a ${label}.`
       }
@@ -393,6 +416,7 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
       const related = record?.[relationKey(field)]
       if (related && typeof related === 'object' && 'name' in related) return String((related as Option).name)
     }
+    if (field.places) return values[field.name] || '—'
     if (field.options) return field.options.find((option) => option.value === values[field.name])?.label ?? '—'
     if (field.kind === 'status') return values[field.name] === 'inactive' ? 'Inactive' : 'Active'
     if (field.kind === 'boolean') return values[field.name] === 'true' ? 'Yes' : 'No'
@@ -409,12 +433,12 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
   const groups = [
     {
       title: 'Classification',
-      description: 'Related records come first. Each following list uses the choice above it.',
+      description: catalog === 'locations' ? 'Select the state, then the city for this location.' : catalog === 'product-types' ? 'Choose the category, subcategory, and brand. The model is typed on this product.' : 'Related records come first. Each following list uses the choice above it.',
       fields: definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'classification'),
     },
     {
       title: 'Details',
-      description: catalog === 'product-types' && !editing ? 'A product number is assigned when you save and stays with this product type.' : 'The name and the other information stored on this record.',
+      description: catalog === 'product-types' && !editing ? 'A product number is assigned when you save. The model is stored with this product.' : catalog === 'locations' ? 'The full address and the alias used everywhere this location appears.' : 'The name and the other information stored on this record.',
       fields: definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'details'),
     },
     {
@@ -508,7 +532,7 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
           <CheckField label={label} checked={values[field.name] === 'true'} disabled={locked} onChange={(event) => changeField(field.name, event.target.checked ? 'true' : 'false')} />
         ) : field.kind === 'textarea' ? (
           <Textarea id={field.name} rows={3} value={values[field.name] ?? ''} disabled={locked} placeholder={field.label} onChange={(event) => changeField(field.name, event.target.value)} />
-        ) : field.source || field.locationParent ? (
+        ) : field.source || field.locationParent || field.places ? (
           <ComboBox
             id={field.name}
             required={field.required}
@@ -516,6 +540,8 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
             options={choices(field)}
             disabled={locked || parentMissing || (field.locationParent && !parentType)}
             placeholder={placeholder}
+            allowCustom={field.allowCustom}
+            searchHint={field.places === 'city' ? 'Type a city if it is not in the list.' : field.places === 'state' ? 'Type a state if it is not in the list.' : undefined}
             onChange={(value) => changeField(field.name, value)}
           />
         ) : field.kind === 'select' || field.kind === 'status' ? (

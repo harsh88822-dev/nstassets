@@ -7,7 +7,6 @@ use App\Models\AssetRma;
 use App\Models\Category;
 use App\Models\Contract;
 use App\Models\Customer;
-use App\Models\EquipmentModel;
 use App\Models\Location;
 use App\Models\Manufacturer;
 use App\Models\ProductType;
@@ -193,34 +192,14 @@ class GlobalSearchService
             }
         }
 
-        if ($actor->hasPermission('models', 'view')) {
-            $items = EquipmentModel::query()
-                ->with('manufacturer:id,name')
-                ->where(function (Builder $inner) use ($like): void {
-                    $inner->where('name', 'like', $like)
-                        ->orWhereHas('manufacturer', fn (Builder $q) => $q->where('name', 'like', $like));
-                })
-                ->orderBy('name')
-                ->limit($perGroup)
-                ->get()
-                ->map(fn (EquipmentModel $row): array => [
-                    'id' => $row->id,
-                    'title' => $row->name,
-                    'subtitle' => $row->manufacturer?->name ?? '',
-                    'href' => '/models/'.$row->id.'?view=1',
-                    'badge' => 'Model',
-                ])
-                ->values()
-                ->all();
-            if ($items !== []) {
-                $groups[] = ['key' => 'models', 'label' => 'Models', 'items' => $items];
-            }
-        }
-
         if ($actor->hasPermission('locations', 'view')) {
             $items = Location::query()
                 ->where(function (Builder $inner) use ($like): void {
-                    $inner->where('name', 'like', $like)->orWhere('code', 'like', $like);
+                    $inner->where('name', 'like', $like)
+                        ->orWhere('state', 'like', $like)
+                        ->orWhere('city', 'like', $like)
+                        ->orWhere('address', 'like', $like)
+                        ->orWhere('code', 'like', $like);
                 })
                 ->orderBy('name')
                 ->limit($perGroup)
@@ -228,7 +207,7 @@ class GlobalSearchService
                 ->map(fn (Location $row): array => [
                     'id' => $row->id,
                     'title' => $row->name,
-                    'subtitle' => collect([$row->type, $row->code])->filter()->implode(' · '),
+                    'subtitle' => collect([$row->city, $row->state, $row->address])->filter()->implode(' · '),
                     'href' => '/locations/'.$row->id.'?view=1',
                     'badge' => 'Location',
                 ])

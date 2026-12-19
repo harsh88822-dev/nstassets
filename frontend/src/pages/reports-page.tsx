@@ -424,7 +424,7 @@ export function ReportDetailPage() {
           <Field label="Model" htmlFor="model_id">
             <ComboBox id="model_id" value={filters.model_id} options={models} placeholder="All models" onChange={(value) => setFilters((current) => ({ ...current, model_id: value }))} />
           </Field>
-          <Field label="Product type" htmlFor="product_type_id">
+          <Field label="Product" htmlFor="product_type_id">
             <ComboBox id="product_type_id" value={filters.product_type_id} options={products} placeholder="All products" onChange={(value) => setFilters((current) => ({ ...current, product_type_id: value }))} />
           </Field>
           <Field label="Status" htmlFor="asset_status_id">

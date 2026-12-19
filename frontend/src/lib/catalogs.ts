@@ -9,6 +9,8 @@ export type CatalogField = {
   source?: string
   filterBy?: { field: string; param: string }
   locationParent?: boolean
+  places?: 'state' | 'city'
+  allowCustom?: boolean
   relation?: string
 }
 
@@ -31,16 +33,6 @@ export const LOCATION_PARENTS: Record<string, string | null> = {
   floor: 'building',
   room: 'floor',
 }
-
-const locationTypes = [
-  { value: 'country', label: 'Country' },
-  { value: 'state', label: 'State' },
-  { value: 'city', label: 'City' },
-  { value: 'office', label: 'Office' },
-  { value: 'building', label: 'Building' },
-  { value: 'floor', label: 'Floor' },
-  { value: 'room', label: 'Room' },
-]
 
 const statusField: CatalogField = { name: 'status', label: 'Status', kind: 'status', required: true }
 
@@ -116,33 +108,18 @@ export const catalogs: CatalogDefinition[] = [
     ],
   },
   {
-    key: 'models',
-    title: 'Models',
-    singular: 'model',
-    permission: 'models',
-    search: 'Search name or manufacturer',
-    columns: [
-      { key: 'name', label: 'Name' },
-      { key: 'manufacturer.name', label: 'Manufacturer' },
-      { key: 'status', label: 'Status' },
-    ],
-    fields: [
-      { name: 'manufacturer_id', label: 'Manufacturer', kind: 'select', required: true, source: 'manufacturers' },
-      { name: 'name', label: 'Name', kind: 'text', required: true },
-      { name: 'description', label: 'Description', kind: 'textarea' },
-      statusField,
-    ],
-  },
-  {
     key: 'product-types',
-    title: 'Product types',
-    singular: 'product type',
+    title: 'Products',
+    singular: 'product',
     permission: 'products',
-    search: 'Search name, product number, make, or category',
+    search: 'Search name, model, product number, brand, or category',
     columns: [
       { key: 'product_number', label: 'Product number' },
       { key: 'name', label: 'Name' },
+      { key: 'model.name', label: 'Model' },
+      { key: 'manufacturer.name', label: 'Brand' },
       { key: 'category.name', label: 'Category' },
+      { key: 'subcategory.name', label: 'Subcategory' },
       { key: 'status', label: 'Status' },
     ],
     fields: [
@@ -157,16 +134,8 @@ export const catalogs: CatalogDefinition[] = [
         source: 'subcategories',
         filterBy: { field: 'category_id', param: 'category_id' },
       },
-      { name: 'manufacturer_id', label: 'Manufacturer', kind: 'select', required: true, source: 'manufacturers' },
-      {
-        name: 'model_id',
-        label: 'Model',
-        kind: 'select',
-        required: true,
-        source: 'models',
-        relation: 'model',
-        filterBy: { field: 'manufacturer_id', param: 'manufacturer_id' },
-      },
+      { name: 'manufacturer_id', label: 'Brand', kind: 'select', required: true, source: 'manufacturers' },
+      { name: 'model', label: 'Model', kind: 'text', required: true },
       { name: 'description', label: 'Description', kind: 'textarea' },
       statusField,
     ],
@@ -176,19 +145,19 @@ export const catalogs: CatalogDefinition[] = [
     title: 'Locations',
     singular: 'location',
     permission: 'locations',
-    search: 'Search name, code, or parent',
+    search: 'Search alias, state, city, or address',
     columns: [
-      { key: 'name', label: 'Name' },
-      { key: 'type', label: 'Type' },
-      { key: 'parent.name', label: 'Parent' },
+      { key: 'name', label: 'Alias' },
+      { key: 'state', label: 'State' },
+      { key: 'city', label: 'City' },
+      { key: 'address', label: 'Address' },
       { key: 'status', label: 'Status' },
     ],
     fields: [
-      { name: 'type', label: 'Type', kind: 'select', required: true, options: locationTypes },
-      { name: 'parent_id', label: 'Parent', kind: 'select', locationParent: true },
-      { name: 'name', label: 'Name', kind: 'text', required: true },
-      { name: 'code', label: 'Code', kind: 'text' },
-      { name: 'address', label: 'Address', kind: 'textarea' },
+      { name: 'state', label: 'State', kind: 'select', required: true, places: 'state', allowCustom: true },
+      { name: 'city', label: 'City', kind: 'select', required: true, places: 'city', allowCustom: true, filterBy: { field: 'state', param: 'state' } },
+      { name: 'address', label: 'Full address', kind: 'textarea', required: true },
+      { name: 'name', label: 'Alias name', kind: 'text', required: true },
       statusField,
     ],
   },

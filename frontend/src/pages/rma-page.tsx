@@ -324,7 +324,7 @@ export function RmaFormPage() {
               <Field label="Subcategory" htmlFor="subcategory_id" required error={fieldError(error, 'subcategory_id')}>
                 <ComboBox id="subcategory_id" required value={subcategoryId} options={subcategories.options} loading={subcategories.loading} disabled={!categoryId} placeholder={categoryId ? 'Select a subcategory' : 'Select a category first'} onChange={(value) => { setSubcategoryId(value); setProductTypeId(''); setAssetId('') }} />
               </Field>
-              <Field label="Product type" htmlFor="product_type_id" hint="Optional. Narrows the serial list.">
+              <Field label="Product" htmlFor="product_type_id" hint="Optional. Narrows the serial list.">
                 <ComboBox id="product_type_id" value={productTypeId} options={products.options} loading={products.loading} disabled={!subcategoryId} placeholder={subcategoryId ? 'All products in subcategory' : 'Select a subcategory first'} onChange={(value) => { setProductTypeId(value); setAssetId('') }} />
               </Field>
               <Field wide label="Current serial number" htmlFor="asset_id" required error={fieldError(error, 'asset_id')} hint={serialsMeta?.has_more ? 'Showing the first matches. Keep typing in the serial search to narrow further.' : undefined}>

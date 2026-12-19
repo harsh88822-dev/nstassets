@@ -13,7 +13,7 @@ class Location extends Model
 {
     use PresentsCatalog, SoftDeletes, TracksActor;
 
-    protected $fillable = ['parent_id', 'type', 'name', 'code', 'address', 'status'];
+    protected $fillable = ['parent_id', 'type', 'name', 'state', 'city', 'code', 'address', 'status'];
 
     public function parent(): BelongsTo
     {
@@ -27,7 +27,7 @@ class Location extends Model
 
     public function catalogFields(): array
     {
-        return ['parent_id', 'type', 'name', 'code', 'address', 'status'];
+        return ['parent_id', 'type', 'name', 'state', 'city', 'code', 'address', 'status'];
     }
 
     public function catalogRelations(): array

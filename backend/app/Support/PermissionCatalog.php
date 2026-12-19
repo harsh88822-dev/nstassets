@@ -11,6 +11,7 @@ class PermissionCatalog
     public const MODULES = [
         'dashboard',
         'assets',
+        'saas',
         'qr',
         'movements',
         'projects',

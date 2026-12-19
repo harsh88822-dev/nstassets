@@ -1,10 +1,10 @@
 import {
   AlertTriangle,
   BarChart3,
-  Boxes,
   Building2,
   FileText,
   FolderKanban,
+  Cloud,
   HardDrive,
   Layers,
   LayoutDashboard,
@@ -58,6 +58,7 @@ const groups: NavGroup[] = [
     label: 'Inventory',
     items: [
       { to: '/assets', label: 'Assets', permission: 'assets.view', icon: HardDrive },
+      { to: '/saas', label: 'SAAS', permission: 'saas.view', icon: Cloud },
       { to: '/rma', label: 'RMA', permission: 'rma.view', icon: RefreshCw },
     ],
   },
@@ -67,8 +68,7 @@ const groups: NavGroup[] = [
       { to: '/categories', label: 'Categories', permission: 'categories.view', icon: Tags },
       { to: '/subcategories', label: 'Subcategories', permission: 'subcategories.view', icon: Layers },
       { to: '/manufacturers', label: 'Brands', permission: 'manufacturers.view', icon: Factory },
-      { to: '/models', label: 'Models', permission: 'models.view', icon: Boxes },
-      { to: '/product-types', label: 'Product types', permission: 'products.view', icon: Shapes },
+      { to: '/product-types', label: 'Products', permission: 'products.view', icon: Shapes },
     ],
   },
   {

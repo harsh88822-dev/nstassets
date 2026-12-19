@@ -11,6 +11,7 @@ import { MasterFormPage, MasterListPage } from '@/pages/master-page'
 import { ActivityPage } from '@/pages/activity-page'
 import { ReportDetailPage, ReportsPage } from '@/pages/reports-page'
 import { RmaFormPage, RmaPage } from '@/pages/rma-page'
+import { SaasFormPage, SaasPage } from '@/pages/saas-page'
 import { UserFormPage, UsersPage } from '@/pages/users-page'
 import type { ReactNode } from 'react'
 
@@ -49,8 +50,13 @@ export default function App() {
         <Route path="assets/new" element={<AssetFormPage />} />
         <Route path="assets/code/:code" element={<AssetCodePage />} />
         <Route path="assets/:id" element={<AssetFormPage />} />
+        <Route path="saas" element={<SaasPage />} />
+        <Route path="saas/new" element={<SaasFormPage />} />
+        <Route path="saas/:id" element={<SaasFormPage />} />
         <Route path="rma" element={<RmaPage />} />
         <Route path="rma/new" element={<RmaFormPage />} />
+        <Route path="models" element={<Navigate to="/product-types" replace />} />
+        <Route path="models/*" element={<Navigate to="/product-types" replace />} />
         {catalogs.map((catalog) => (
           <Route key={catalog.key} path={catalog.key} element={<MasterListPage key={catalog.key} catalog={catalog.key} />} />
         ))}

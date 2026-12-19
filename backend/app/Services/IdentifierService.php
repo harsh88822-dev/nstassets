@@ -9,6 +9,15 @@ use Illuminate\Support\Facades\DB;
 
 class IdentifierService
 {
+    public function nextSaasId(): string
+    {
+        try {
+            return $this->allocateSaasId();
+        } catch (UniqueConstraintViolationException) {
+            return $this->allocateSaasId();
+        }
+    }
+
     public function nextProductNumber(): string
     {
         try {
@@ -28,6 +37,34 @@ class IdentifierService
         } catch (UniqueConstraintViolationException) {
             return $this->allocateAssetIdentity();
         }
+    }
+
+    private function allocateSaasId(): string
+    {
+        return DB::transaction(function () {
+            $year = now()->year;
+            $sequence = IdentifierSequence::query()
+                ->where('sequence_key', 'saas-'.$year)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $sequence) {
+                $sequence = IdentifierSequence::query()->create([
+                    'sequence_key' => 'saas-'.$year,
+                    'prefix' => 'SUB',
+                    'next_number' => 1,
+                    'pad_length' => 6,
+                ]);
+
+                $sequence = IdentifierSequence::query()->whereKey($sequence->id)->lockForUpdate()->firstOrFail();
+            }
+
+            $number = (int) $sequence->next_number;
+            $sequence->next_number = $number + 1;
+            $sequence->save();
+
+            return $sequence->prefix.'-'.$year.'-'.str_pad((string) $number, (int) $sequence->pad_length, '0', STR_PAD_LEFT);
+        });
     }
 
     private function allocateProductNumber(): string

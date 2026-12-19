@@ -7,8 +7,10 @@ use App\Http\Controllers\AssetImportController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\LocationPlaceController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RmaController;
+use App\Http\Controllers\SaasSubscriptionController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
@@ -57,6 +59,14 @@ Route::prefix('v1')->group(function () {
         Route::get('assets/{asset}', [AssetController::class, 'show'])->whereNumber('asset')->middleware('permission:assets,view');
         Route::put('assets/{asset}', [AssetController::class, 'update'])->whereNumber('asset')->middleware('permission:assets,edit');
         Route::delete('assets/{asset}', [AssetController::class, 'destroy'])->whereNumber('asset')->middleware('permission:assets,delete');
+
+        Route::get('saas', [SaasSubscriptionController::class, 'index'])->middleware('permission:saas,view');
+        Route::post('saas', [SaasSubscriptionController::class, 'store'])->middleware('permission:saas,create');
+        Route::get('saas/{subscription}', [SaasSubscriptionController::class, 'show'])->whereNumber('subscription')->middleware('permission:saas,view');
+        Route::put('saas/{subscription}', [SaasSubscriptionController::class, 'update'])->whereNumber('subscription')->middleware('permission:saas,edit');
+        Route::delete('saas/{subscription}', [SaasSubscriptionController::class, 'destroy'])->whereNumber('subscription')->middleware('permission:saas,delete');
+
+        Route::get('locations/places', [LocationPlaceController::class, 'index'])->middleware('permission:locations,view');
 
         foreach (array_keys(CatalogRegistry::all()) as $catalog) {
             $permission = CatalogRegistry::get($catalog)['permission'];

@@ -183,6 +183,7 @@ export function ComboBox({
   loading,
   required,
   allowClear = true,
+  allowCustom = false,
   localFilter = true,
   onSearchChange,
   searchHint,
@@ -196,6 +197,7 @@ export function ComboBox({
   loading?: boolean
   required?: boolean
   allowClear?: boolean
+  allowCustom?: boolean
   localFilter?: boolean
   onSearchChange?: (query: string) => void
   searchHint?: string
@@ -206,6 +208,8 @@ export function ComboBox({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const selected = options.find((option) => String(option.id) === value)
+  const customValue = query.trim()
+  const canUseCustom = allowCustom && customValue !== '' && !options.some((option) => option.name.toLowerCase() === customValue.toLowerCase())
   const filtered = useMemo(() => {
     if (!localFilter) return options
     const term = query.trim().toLowerCase()
@@ -257,7 +261,7 @@ export function ComboBox({
           setOpen((current) => !current)
         }}
       >
-        <span className={selected ? 'truncate' : 'truncate text-muted'}>{loading ? 'Loading…' : selected?.name ?? placeholder}</span>
+        <span className={selected || (allowCustom && value) ? 'truncate' : 'truncate text-muted'}>{loading ? 'Loading…' : selected?.name ?? (allowCustom && value ? value : placeholder)}</span>
         <span className="ml-2 shrink-0 text-muted" aria-hidden="true">▾</span>
       </button>
       {open && (
@@ -276,6 +280,11 @@ export function ComboBox({
                 if (filtered.length === 1) {
                   onChange(String(filtered[0].id))
                   setOpen(false)
+                  return
+                }
+                if (canUseCustom) {
+                  onChange(customValue)
+                  setOpen(false)
                 }
               }
             }}
@@ -289,7 +298,21 @@ export function ComboBox({
                 </button>
               </li>
             )}
-            {filtered.length === 0 && <li className="px-2 py-2.5 text-sm text-muted">No matches.</li>}
+            {canUseCustom && (
+              <li>
+                <button
+                  type="button"
+                  className="w-full rounded-md px-2 py-2.5 text-left text-sm text-ink hover:bg-paper"
+                  onClick={() => {
+                    onChange(customValue)
+                    setOpen(false)
+                  }}
+                >
+                  Use “{customValue}”
+                </button>
+              </li>
+            )}
+            {filtered.length === 0 && !canUseCustom && <li className="px-2 py-2.5 text-sm text-muted">No matches.</li>}
             {filtered.map((option) => (
               <li key={String(option.id)}>
                 <button

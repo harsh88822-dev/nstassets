@@ -23,21 +23,6 @@ use Illuminate\Validation\ValidationException;
 class CatalogRegistry
 {
     /**
-     * Parent location type required for each location type. Null means a root.
-     *
-     * @var array<string, string|null>
-     */
-    public const LOCATION_PARENTS = [
-        'country' => null,
-        'state' => 'country',
-        'city' => 'state',
-        'office' => 'city',
-        'building' => 'office',
-        'floor' => 'building',
-        'room' => 'floor',
-    ];
-
-    /**
      * @return array<string, array<string, mixed>>
      */
     public static function all(): array
@@ -51,6 +36,7 @@ class CatalogRegistry
             ], [
                 'contracts' => fn (Project $record) => ReferenceGuard::count('contracts', 'project_id', $record->id),
                 'assets' => fn (Project $record) => ReferenceGuard::count('assets', 'project_id', $record->id),
+                'SAAS subscriptions' => fn (Project $record) => ReferenceGuard::count('saas_subscriptions', 'project_id', $record->id),
                 'user access' => fn (Project $record) => ReferenceGuard::count('user_projects', 'project_id', $record->id, false),
             ], unique: ['code' => 'projects']),
             'categories' => self::simple(Category::class, 'categories', ['name'], [
@@ -61,6 +47,7 @@ class CatalogRegistry
                 'subcategories' => fn (Category $record) => ReferenceGuard::count('subcategories', 'category_id', $record->id),
                 'products' => fn (Category $record) => ReferenceGuard::count('product_types', 'category_id', $record->id),
                 'assets' => fn (Category $record) => ReferenceGuard::count('assets', 'category_id', $record->id),
+                'SAAS subscriptions' => fn (Category $record) => ReferenceGuard::count('saas_subscriptions', 'category_id', $record->id),
             ], unique: ['name' => 'categories']),
             'subcategories' => [
                 'model' => Subcategory::class,
@@ -109,48 +96,31 @@ class CatalogRegistry
             'locations' => [
                 'model' => Location::class,
                 'permission' => 'locations',
-                'search' => ['name', 'code', 'parent.name'],
-                'with' => ['parent'],
-                'filters' => ['parent_id' => 'int', 'type' => 'string'],
+                'search' => ['name', 'state', 'city', 'address', 'code'],
+                'with' => [],
+                'filters' => ['state' => 'string', 'city' => 'string'],
                 'references' => [
                     'child locations' => fn (Location $record) => ReferenceGuard::count('locations', 'parent_id', $record->id),
                     'assets' => fn (Location $record) => ReferenceGuard::count('assets', 'location_id', $record->id),
+                    'SAAS subscriptions' => fn (Location $record) => ReferenceGuard::count('saas_subscriptions', 'location_id', $record->id),
                     'movements' => fn (Location $record) => ReferenceGuard::count('asset_movements', 'from_location_id', $record->id, false)
                         + ReferenceGuard::count('asset_movements', 'to_location_id', $record->id, false),
                     'user access' => fn (Location $record) => ReferenceGuard::count('user_locations', 'location_id', $record->id, false),
                 ],
                 'rules' => fn (Request $request, ?Model $record) => [
-                    'type' => ['required', Rule::in(array_keys(self::LOCATION_PARENTS))],
-                    'parent_id' => ['nullable', 'integer', 'exists:locations,id'],
                     'name' => ['required', 'string', 'max:255'],
-                    'code' => ['nullable', 'string', 'max:255'],
-                    'address' => ['nullable', 'string'],
+                    'state' => ['required', 'string', 'max:255'],
+                    'city' => ['required', 'string', 'max:255'],
+                    'address' => ['required', 'string'],
                     'status' => ['required', Rule::in(['active', 'inactive'])],
                 ],
                 'prepare' => function (array $data, ?Model $record): array {
-                    $expected = self::LOCATION_PARENTS[$data['type']];
-                    if ($expected === null) {
-                        $data['parent_id'] = null;
-
-                        return $data;
-                    }
-
-                    $parent = Location::query()->find($data['parent_id'] ?? null);
-                    if (! $parent || $parent->type !== $expected) {
-                        throw ValidationException::withMessages([
-                            'parent_id' => 'Select a parent '.$expected.'.',
-                        ]);
-                    }
-
-                    $cursor = $parent;
-                    while ($cursor) {
-                        if ($record && $cursor->id === $record->id) {
-                            throw ValidationException::withMessages([
-                                'parent_id' => 'A location cannot be placed inside itself.',
-                            ]);
-                        }
-                        $cursor = $cursor->parent;
-                    }
+                    $data['name'] = trim($data['name']);
+                    $data['state'] = trim($data['state']);
+                    $data['city'] = trim($data['city']);
+                    $data['address'] = trim($data['address']);
+                    $data['type'] = $record?->type ?: 'site';
+                    $data['parent_id'] = $record?->parent_id;
 
                     return $data;
                 },
@@ -168,6 +138,7 @@ class CatalogRegistry
             ], [
                 'contracts' => fn (Customer $record) => ReferenceGuard::count('contracts', 'customer_id', $record->id),
                 'assets' => fn (Customer $record) => ReferenceGuard::count('assets', 'customer_id', $record->id),
+                'SAAS subscriptions' => fn (Customer $record) => ReferenceGuard::count('saas_subscriptions', 'customer_id', $record->id),
             ], unique: ['code' => 'customers']),
             'contracts' => [
                 'model' => Contract::class,
@@ -179,6 +150,7 @@ class CatalogRegistry
                 'defaultSort' => 'contract_number',
                 'references' => [
                     'assets' => fn (Contract $record) => ReferenceGuard::count('assets', 'contract_id', $record->id),
+                    'SAAS subscriptions' => fn (Contract $record) => ReferenceGuard::count('saas_subscriptions', 'contract_id', $record->id),
                 ],
                 'rules' => fn (Request $request, ?Model $record) => [
                     'contract_number' => ['required', 'string', 'max:255', Rule::unique('contracts', 'contract_number')->ignore($record)],
@@ -193,7 +165,7 @@ class CatalogRegistry
             'product-types' => [
                 'model' => ProductType::class,
                 'permission' => 'products',
-                'search' => ['name', 'product_number', 'manufacturer.name', 'category.name'],
+                'search' => ['name', 'product_number', 'manufacturer.name', 'category.name', 'equipmentModel.name'],
                 'with' => ['category', 'subcategory', 'manufacturer', 'equipmentModel'],
                 'filters' => [
                     'category_id' => 'int',
@@ -203,30 +175,41 @@ class CatalogRegistry
                 ],
                 'references' => [
                     'assets' => fn (ProductType $record) => ReferenceGuard::count('assets', 'product_type_id', $record->id),
+                    'SAAS subscriptions' => fn (ProductType $record) => ReferenceGuard::count('saas_subscriptions', 'product_type_id', $record->id),
                 ],
-                'rules' => fn () => [
+                'rules' => fn (Request $request, ?Model $record) => [
                     'name' => ['required', 'string', 'max:255'],
                     'category_id' => ['required', 'integer', 'exists:categories,id'],
                     'subcategory_id' => ['required', 'integer', 'exists:subcategories,id'],
                     'manufacturer_id' => ['required', 'integer', 'exists:manufacturers,id'],
-                    'model_id' => ['required', 'integer', 'exists:models,id'],
+                    'model' => ['required_without:model_id', 'nullable', 'string', 'max:255'],
+                    'model_id' => ['required_without:model', 'nullable', 'integer', 'exists:models,id'],
                     'description' => ['nullable', 'string'],
                     'status' => ['required', Rule::in(['active', 'inactive'])],
                 ],
-                'prepare' => function (array $data): array {
+                'prepare' => function (array $data, ?Model $record): array {
                     $subcategory = Subcategory::query()->find($data['subcategory_id']);
-                    $model = EquipmentModel::query()->find($data['model_id']);
 
                     if (! $subcategory || $subcategory->category_id !== (int) $data['category_id']) {
                         throw ValidationException::withMessages([
                             'subcategory_id' => 'Choose a subcategory from the selected category.',
                         ]);
                     }
-                    if (! $model || $model->manufacturer_id !== (int) $data['manufacturer_id']) {
+
+                    $model = self::resolveProductModel($data, $record instanceof ProductType ? $record : null);
+                    $taken = ProductType::query()
+                        ->where('manufacturer_id', $data['manufacturer_id'])
+                        ->where('model_id', $model->id)
+                        ->when($record, fn ($query) => $query->whereKeyNot($record->getKey()))
+                        ->exists();
+                    if ($taken) {
                         throw ValidationException::withMessages([
-                            'model_id' => 'Choose a model from the selected manufacturer.',
+                            'model' => 'This brand and model already belong to another product.',
                         ]);
                     }
+
+                    $data['model_id'] = $model->id;
+                    unset($data['model']);
 
                     return $data;
                 },
@@ -315,6 +298,66 @@ class CatalogRegistry
                 return $resolved;
             },
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private static function resolveProductModel(array $data, ?ProductType $record): EquipmentModel
+    {
+        $manufacturerId = (int) $data['manufacturer_id'];
+        $name = trim((string) ($data['model'] ?? ''));
+
+        if ($name === '' && ! empty($data['model_id'])) {
+            $model = EquipmentModel::query()->find($data['model_id']);
+            if (! $model || (int) $model->manufacturer_id !== $manufacturerId) {
+                throw ValidationException::withMessages([
+                    'model_id' => 'Choose a model from the selected manufacturer.',
+                ]);
+            }
+
+            return $model;
+        }
+
+        if ($name === '') {
+            throw ValidationException::withMessages([
+                'model' => 'Enter the model.',
+            ]);
+        }
+
+        $model = EquipmentModel::withTrashed()
+            ->where('manufacturer_id', $manufacturerId)
+            ->where('name', $name)
+            ->first();
+
+        if ($model?->trashed()) {
+            $model->restore();
+        }
+
+        if (! $model) {
+            $model = EquipmentModel::query()->create([
+                'manufacturer_id' => $manufacturerId,
+                'name' => $name,
+                'status' => $data['status'] ?? 'active',
+            ]);
+        } elseif (($data['status'] ?? 'active') === 'active' && $model->status !== 'active') {
+            $model->status = 'active';
+            $model->save();
+        }
+
+        if ($record && (int) $record->model_id !== (int) $model->id) {
+            $previous = EquipmentModel::query()->find($record->model_id);
+            $stillUsed = ProductType::query()
+                ->where('model_id', $record->model_id)
+                ->whereKeyNot($record->id)
+                ->exists();
+            if ($previous && ! $stillUsed && $previous->name !== $name) {
+                $previous->status = 'inactive';
+                $previous->save();
+            }
+        }
+
+        return $model;
     }
 
     /**

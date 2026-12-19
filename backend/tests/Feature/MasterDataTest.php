@@ -95,61 +95,79 @@ class MasterDataTest extends TestCase
         $power = Category::query()->create(['name' => 'Power', 'status' => 'active']);
         $switches = $network->subcategories()->create(['name' => 'Switches', 'status' => 'active']);
         $manufacturer = Manufacturer::query()->create(['name' => 'Cisco Hierarchy', 'status' => 'active']);
-        $model = $manufacturer->equipmentModels()->create(['name' => 'C9200', 'status' => 'active']);
 
         $this->postJson('/api/v1/product-types', [
             'name' => 'Wrong category product',
             'category_id' => $power->id,
             'subcategory_id' => $switches->id,
             'manufacturer_id' => $manufacturer->id,
-            'model_id' => $model->id,
+            'model' => 'C9200',
             'status' => 'active',
         ])->assertUnprocessable()->assertJsonValidationErrors(['subcategory_id']);
 
-        $this->postJson('/api/v1/product-types', [
+        $created = $this->postJson('/api/v1/product-types', [
             'name' => 'Correct category product',
             'category_id' => $network->id,
             'subcategory_id' => $switches->id,
             'manufacturer_id' => $manufacturer->id,
-            'model_id' => $model->id,
+            'model' => 'C9200',
             'status' => 'active',
-        ])->assertCreated();
+        ])->assertCreated()->json('data');
+
+        $this->assertSame('C9200', $created['model']['name']);
+        $this->assertDatabaseHas('models', [
+            'manufacturer_id' => $manufacturer->id,
+            'name' => 'C9200',
+            'status' => 'active',
+        ]);
+
+        $this->postJson('/api/v1/product-types', [
+            'name' => 'Duplicate model product',
+            'category_id' => $network->id,
+            'subcategory_id' => $switches->id,
+            'manufacturer_id' => $manufacturer->id,
+            'model' => 'C9200',
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['model']);
     }
 
-    public function test_locations_follow_the_hierarchy(): void
+    public function test_a_location_is_saved_with_state_city_address_and_alias(): void
     {
         $admin = $this->userWithRole('admin');
         $this->signIn($admin);
 
         $this->postJson('/api/v1/locations', [
-            'type' => 'state',
-            'name' => 'Gujarat',
+            'name' => 'Head office',
             'status' => 'active',
-        ])->assertUnprocessable()->assertJsonValidationErrors(['parent_id']);
+        ])->assertUnprocessable()->assertJsonValidationErrors(['state', 'city', 'address']);
 
-        $country = $this->postJson('/api/v1/locations', [
-            'type' => 'country',
-            'name' => 'India',
-            'status' => 'active',
-        ])->assertCreated()->json('data');
-
-        $this->postJson('/api/v1/locations', [
-            'type' => 'city',
-            'parent_id' => $country['id'],
-            'name' => 'Ahmedabad',
-            'status' => 'active',
-        ])->assertUnprocessable()->assertJsonValidationErrors(['parent_id']);
-
-        $state = $this->postJson('/api/v1/locations', [
-            'type' => 'state',
-            'parent_id' => $country['id'],
-            'name' => 'Gujarat',
+        $location = $this->postJson('/api/v1/locations', [
+            'name' => 'Head office',
+            'state' => 'Gujarat',
+            'city' => 'Ahmedabad',
+            'address' => 'SG Highway, Ahmedabad',
             'status' => 'active',
         ])->assertCreated()->json('data');
 
-        $this->getJson('/api/v1/locations?dropdown=1&type=state')
+        $this->assertSame('Head office', $location['name']);
+        $this->assertSame('Gujarat', $location['state']);
+        $this->assertSame('Ahmedabad', $location['city']);
+
+        $this->getJson('/api/v1/locations/places?kind=state')
             ->assertOk()
-            ->assertJsonPath('data.0.id', $state['id']);
+            ->assertJsonFragment(['id' => 'Gujarat', 'name' => 'Gujarat']);
+
+        $this->getJson('/api/v1/locations/places?kind=city&state=Gujarat')
+            ->assertOk()
+            ->assertJsonFragment(['id' => 'Ahmedabad', 'name' => 'Ahmedabad']);
+
+        $this->getJson('/api/v1/locations/places?kind=city&state=Maharashtra')
+            ->assertOk()
+            ->assertJsonMissing(['id' => 'Ahmedabad']);
+
+        $this->getJson('/api/v1/locations?dropdown=1')
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'Head office');
     }
 
     public function test_contracts_are_filtered_by_customer_and_models_by_manufacturer(): void
@@ -221,7 +239,7 @@ class MasterDataTest extends TestCase
 
         $payload = $this->productPayload();
         $first = $this->postJson('/api/v1/product-types', $payload)->assertCreated()->json('data');
-        $second = $this->postJson('/api/v1/product-types', [...$payload, 'name' => 'Core switch'])->assertCreated()->json('data');
+        $second = $this->postJson('/api/v1/product-types', [...$payload, 'name' => 'Core switch', 'model' => 'C9500'])->assertCreated()->json('data');
 
         $this->assertSame('PRD-000001', $first['product_number']);
         $this->assertSame('PRD-000002', $second['product_number']);
@@ -267,14 +285,13 @@ class MasterDataTest extends TestCase
         $category = Category::query()->create(['name' => 'Network', 'status' => 'active']);
         $subcategory = $category->subcategories()->create(['name' => 'Switches', 'status' => 'active']);
         $manufacturer = Manufacturer::query()->create(['name' => 'Cisco', 'status' => 'active']);
-        $model = $manufacturer->equipmentModels()->create(['name' => 'C9300', 'status' => 'active']);
 
         return [
             'name' => 'Cisco C9300',
             'category_id' => $category->id,
             'subcategory_id' => $subcategory->id,
             'manufacturer_id' => $manufacturer->id,
-            'model_id' => $model->id,
+            'model' => 'C9300',
             'status' => 'active',
         ];
     }

@@ -62,6 +62,8 @@ type ProductOption = Option & {
   subcategory_id: number
   manufacturer_id: number
   model_id: number
+  manufacturer?: Option | null
+  model?: Option | null
 }
 
 type ProjectOption = Option & { code: string | null; description: string | null }
@@ -115,8 +117,6 @@ export function AssetFormPage() {
   const [categoryId, setCategoryId] = useState('')
   const [subcategoryId, setSubcategoryId] = useState('')
   const [productTypeId, setProductTypeId] = useState('')
-  const [manufacturerId, setManufacturerId] = useState('')
-  const [modelId, setModelId] = useState('')
   const [projectId, setProjectId] = useState('')
   const [statusId, setStatusId] = useState('')
   const [locationId, setLocationId] = useState('')
@@ -140,8 +140,6 @@ export function AssetFormPage() {
   const categories = useDropdown<Option>('/api/v1/categories?dropdown=1')
   const subcategories = useDropdown<Option>(categoryId ? `/api/v1/subcategories?dropdown=1&category_id=${categoryId}` : null)
   const products = useDropdown<ProductOption>(subcategoryId ? `/api/v1/product-types?dropdown=1&subcategory_id=${subcategoryId}` : null)
-  const manufacturers = useDropdown<Option>('/api/v1/manufacturers?dropdown=1')
-  const models = useDropdown<Option>(manufacturerId ? `/api/v1/models?dropdown=1&manufacturer_id=${manufacturerId}` : null)
   const projects = useDropdown<ProjectOption>('/api/v1/projects?dropdown=1')
   const locations = useDropdown<Option>('/api/v1/locations?dropdown=1')
   const customers = useDropdown<Option>('/api/v1/customers?dropdown=1')
@@ -182,8 +180,6 @@ export function AssetFormPage() {
     setCategoryId(asset.category?.id ? String(asset.category.id) : '')
     setSubcategoryId(asset.subcategory?.id ? String(asset.subcategory.id) : '')
     setProductTypeId(String(asset.product_type_id))
-    setManufacturerId(asset.manufacturer?.id ? String(asset.manufacturer.id) : '')
-    setModelId(asset.model?.id ? String(asset.model.id) : '')
     setSerial(asset.serial_number ?? '')
     setIpAddress(asset.ip_address ?? '')
     setHostname(asset.hostname ?? '')
@@ -205,15 +201,11 @@ export function AssetFormPage() {
     setCategoryId(value)
     setSubcategoryId('')
     setProductTypeId('')
-    setManufacturerId('')
-    setModelId('')
   }
 
   function chooseSubcategory(value: string) {
     setSubcategoryId(value)
     setProductTypeId('')
-    setManufacturerId('')
-    setModelId('')
   }
 
   function chooseProduct(value: string) {
@@ -222,35 +214,19 @@ export function AssetFormPage() {
     if (!product) return
     setCategoryId(String(product.category_id))
     setSubcategoryId(String(product.subcategory_id))
-    setManufacturerId(String(product.manufacturer_id))
-    setModelId(String(product.model_id))
   }
 
-  function chooseManufacturer(value: string) {
-    if (value === manufacturerId) return
-    setManufacturerId(value)
-    setModelId('')
-    if (selectedProduct && String(selectedProduct.manufacturer_id) !== value) setProductTypeId('')
-  }
-
-  function chooseModel(value: string) {
-    setModelId(value)
-    const matches = products.options.filter((item) => String(item.manufacturer_id) === manufacturerId && String(item.model_id) === value)
-    if (selectedProduct && String(selectedProduct.model_id) !== value) {
-      setProductTypeId(matches.length === 1 ? String(matches[0].id) : '')
-    }
-  }
-
-  const visibleProducts = products.options.filter((item) => {
-    if (manufacturerId && String(item.manufacturer_id) !== manufacturerId) return false
-    if (modelId && String(item.model_id) !== modelId) return false
-    return true
-  })
-  const productChoices = savedProduct && !visibleProducts.some((item) => item.id === savedProduct.id)
-    ? [savedProduct, ...visibleProducts]
-    : visibleProducts
-  const selectedProduct = productChoices.find((item) => String(item.id) === productTypeId) ?? null
+  const productChoices = (savedProduct && !products.options.some((item) => item.id === savedProduct.id)
+    ? [savedProduct, ...products.options]
+    : products.options
+  ).map((item) => ({
+    ...item,
+    name: item.model?.name ? `${item.name} · ${item.model.name}` : item.name,
+  }))
+  const selectedProduct = [...products.options, savedProduct].find((item) => item && String(item.id) === productTypeId) ?? null
   const productNumber = selectedProduct?.product_number ?? record?.product_number ?? ''
+  const productBrand = selectedProduct?.manufacturer?.name ?? record?.manufacturer?.name ?? ''
+  const productModel = selectedProduct?.model?.name ?? record?.model?.name ?? ''
   const selectedProject = projects.options.find((item) => String(item.id) === projectId)
 
   async function onSubmit(event: FormEvent) {
@@ -262,9 +238,7 @@ export function AssetFormPage() {
     if (!projectId) local.project_id = 'Select a project.'
     if (!categoryId) local.category_id = 'Select a category.'
     if (!subcategoryId) local.subcategory_id = 'Select a subcategory.'
-    if (!productTypeId) local.product_type_id = 'Select a product type.'
-    if (!manufacturerId) local.manufacturer_id = 'Select a make.'
-    if (!modelId) local.model_id = 'Select a model.'
+    if (!productTypeId) local.product_type_id = 'Select a product.'
     if (!serial.trim()) local.serial_number = 'Enter the serial number for this unit.'
     if (!locationId) local.location_id = 'Select a location.'
     if (!statusId) local.asset_status_id = 'Select a status.'
@@ -371,7 +345,7 @@ export function AssetFormPage() {
                   { label: 'Project', value: record.project?.name },
                   { label: 'Category', value: record.category?.name },
                   { label: 'Subcategory', value: record.subcategory?.name },
-                  { label: 'Product type', value: record.product_name },
+                  { label: 'Product', value: record.product_name },
                 ]} />
               </FormSection>
             </FormCard>
@@ -475,7 +449,7 @@ export function AssetFormPage() {
       <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
           <FormAlert error={error} />
           <FormCard>
-            <FormSection id="classification" title="Project and classification" description="Choose the project, then narrow the product from category to product type.">
+            <FormSection id="classification" title="Project and classification" description="Choose the project, then the category, subcategory, and product. Brand and model come from that product.">
               <FormGrid>
                 <Field wide label="Project" htmlFor="project_id" required error={fieldError(error, 'project_id')} hint={selectedProject?.description || (selectedProject?.code ? `Code ${selectedProject.code}` : undefined)}>
                   <ComboBox id="project_id" required value={projectId} options={projects.options} loading={projects.loading} disabled={!editable} placeholder="Select a project" onChange={setProjectId} />
@@ -486,24 +460,24 @@ export function AssetFormPage() {
                 <Field label="Subcategory" htmlFor="subcategory_id" required error={fieldError(error, 'subcategory_id')}>
                   <ComboBox id="subcategory_id" required value={subcategoryId} options={withCurrent(subcategories.options, subcategoryId, record?.subcategory?.name)} loading={subcategories.loading} disabled={!editable || !categoryId} placeholder={categoryId ? 'Select a subcategory' : 'Select a category first'} onChange={chooseSubcategory} />
                 </Field>
-                <Field label="Product type" htmlFor="product_type_id" required error={fieldError(error, 'product_type_id')}>
-                  <ComboBox id="product_type_id" required value={productTypeId} options={productChoices} loading={products.loading} disabled={!editable || !subcategoryId} placeholder={subcategoryId ? 'Select a product type' : 'Select a subcategory first'} onChange={chooseProduct} />
+                <Field label="Product" htmlFor="product_type_id" required error={fieldError(error, 'product_type_id')}>
+                  <ComboBox id="product_type_id" required value={productTypeId} options={productChoices} loading={products.loading} disabled={!editable || !subcategoryId} placeholder={subcategoryId ? 'Select a product' : 'Select a subcategory first'} onChange={chooseProduct} />
                 </Field>
               </FormGrid>
             </FormSection>
           </FormCard>
 
           <FormCard>
-            <FormSection id="product" title="Product details" description="Make and model come from the product type. The product number stays with that product and is not typed again.">
+            <FormSection id="product" title="Product details" description="Brand, model, and product number come from the selected product.">
               <FormGrid>
-                <Field label="Make" htmlFor="manufacturer_id" required error={fieldError(error, 'manufacturer_id')}>
-                  <ComboBox id="manufacturer_id" required value={manufacturerId} options={withCurrent(manufacturers.options, manufacturerId, record?.manufacturer?.name)} loading={manufacturers.loading} disabled={!editable} placeholder="Select a make" onChange={chooseManufacturer} />
+                <Field label="Brand" htmlFor="manufacturer_name">
+                  <Input id="manufacturer_name" value={productBrand} readOnly placeholder="Filled from the product" />
                 </Field>
-                <Field label="Model" htmlFor="model_id" required error={fieldError(error, 'model_id')}>
-                  <ComboBox id="model_id" required value={modelId} options={withCurrent(models.options, modelId, record?.model?.name)} loading={models.loading} disabled={!editable || !manufacturerId} placeholder={manufacturerId ? 'Select a model' : 'Select a make first'} onChange={chooseModel} />
+                <Field label="Model" htmlFor="model_name">
+                  <Input id="model_name" value={productModel} readOnly placeholder="Filled from the product" />
                 </Field>
-                <Field label="Product number" htmlFor="product_number" hint="Shared by every unit of this product type.">
-                  <Input id="product_number" value={productNumber} readOnly placeholder="Filled from the product type" />
+                <Field label="Product number" htmlFor="product_number" hint="Shared by every unit of this product.">
+                  <Input id="product_number" value={productNumber} readOnly placeholder="Filled from the product" />
                 </Field>
                 <Field label="Serial number" htmlFor="serial_number" required error={fieldError(error, 'serial_number')}>
                   <Input id="serial_number" required value={serial} disabled={!editable} placeholder="Serial on this unit" onChange={(event) => setSerial(event.target.value)} />

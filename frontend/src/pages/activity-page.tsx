@@ -87,6 +87,7 @@ export function ActivityPage() {
               { id: 'categories', name: 'Categories' },
               { id: 'products', name: 'Products' },
               { id: 'assets', name: 'Assets' },
+              { id: 'saas', name: 'SAAS' },
               { id: 'locations', name: 'Locations' },
               { id: 'customers', name: 'Customers' },
               { id: 'contracts', name: 'Contracts' },
