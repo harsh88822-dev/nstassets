@@ -46,6 +46,16 @@ return new class extends Migration
             ]);
         }
 
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement("
+                SELECT setval(
+                    pg_get_serial_sequence('end_customers', 'id'),
+                    COALESCE((SELECT MAX(id) FROM end_customers), 1),
+                    EXISTS (SELECT 1 FROM end_customers)
+                )
+            ");
+        }
+
         Schema::table('assets', function (Blueprint $table) {
             $table->dropForeign(['customer_id']);
             $table->foreign('customer_id')->references('id')->on('end_customers')->nullOnDelete();
