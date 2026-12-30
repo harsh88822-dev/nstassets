@@ -254,7 +254,6 @@ export function AssetFormPage() {
     ...item,
     name: productChoiceName(item),
   }))
-  const selectedProduct = [...products.options, savedProduct].find((item) => item && String(item.id) === productTypeId) ?? null
   const selectedProject = projects.options.find((item) => String(item.id) === projectId)
 
   async function onSubmit(event: FormEvent) {
