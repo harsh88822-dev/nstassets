@@ -56,6 +56,32 @@ class ReferenceDataSeeder extends Seeder
             'max_upload_kb' => 10240,
         ];
 
+        if (! DB::table('currencies')->whereNull('deleted_at')->exists()) {
+            $currencyId = DB::table('currencies')->insertGetId([
+                'code' => 'INR',
+                'name' => 'Indian Rupee',
+                'symbol' => '₹',
+                'is_default' => true,
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('currency_histories')->insert([
+                'currency_id' => $currencyId,
+                'changed_by' => null,
+                'old_values' => null,
+                'new_values' => json_encode([
+                    'code' => 'INR',
+                    'name' => 'Indian Rupee',
+                    'symbol' => '₹',
+                    'is_default' => true,
+                    'status' => 'active',
+                ]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         foreach ($settings as $key => $value) {
             DB::table('settings')->updateOrInsert(
                 ['key' => $key],

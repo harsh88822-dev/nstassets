@@ -86,26 +86,11 @@ class SaasSubscriptionService
         if ($contractNumber !== '') {
             $contract = Contract::query()->where('contract_number', $contractNumber)->first();
             if ($contract) {
-                if ($customerId && $contract->customer_id !== $customerId) {
-                    throw ValidationException::withMessages([
-                        'contract_number' => 'This contract number belongs to another customer.',
-                    ]);
-                }
-                $customerId = $contract->customer_id;
                 $contractId = $contract->id;
             } else {
-                if (! $customerId) {
-                    throw ValidationException::withMessages([
-                        'customer_id' => 'Select an end customer to add this contract number.',
-                    ]);
-                }
-                $contract = Contract::query()->create([
-                    'contract_number' => $contractNumber,
-                    'customer_id' => $customerId,
-                    'project_id' => $data['project_id'] ?? null,
-                    'status' => 'active',
+                throw ValidationException::withMessages([
+                    'contract_number' => 'Add this contract number under Contracts first.',
                 ]);
-                $contractId = $contract->id;
             }
         }
 

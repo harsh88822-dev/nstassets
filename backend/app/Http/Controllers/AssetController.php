@@ -133,6 +133,11 @@ class AssetController extends Controller
     {
         $record = $this->find($request, $asset);
         $code = $record->asset_code;
+        $record->forceFill([
+            'customer_po_id' => null,
+            'customer_po_item_id' => null,
+            'po_unit_index' => null,
+        ])->save();
         $record->delete();
         $this->activity->log('deleted', 'assets', $record->id, ['asset_code' => $code], null);
 
@@ -146,28 +151,31 @@ class AssetController extends Controller
     {
         $macRule = 'regex:/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$|^([0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{12}$/';
         $hostnameRule = 'regex:/^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$/';
+        $active = $request->input('active_passive') === 'active';
+        $singleUnit = (int) $request->input('quantity', 1) <= 1;
 
         return $request->validate(
             [
                 'product_type_id' => ['required', 'integer', 'exists:product_types,id'],
+                'active_passive' => ['required', 'in:active,passive'],
                 'asset_status_id' => ['required', 'integer', 'exists:asset_statuses,id'],
                 'location_id' => ['required', 'integer', 'exists:locations,id'],
                 'project_id' => ['required', 'integer', 'exists:projects,id'],
-                'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
+                'customer_id' => ['nullable', 'integer', 'exists:end_customers,id'],
                 'contract_number' => ['nullable', 'string', 'max:255'],
                 'assigned_to' => ['nullable', 'integer', Rule::exists('users', 'id')->where('is_active', true)],
                 'quantity' => ['sometimes', 'integer', 'min:1', 'max:20'],
-                'serial_number' => ['nullable', 'string', 'max:255', Rule::requiredIf(fn () => (int) $request->input('quantity', 1) <= 1)],
+                'serial_number' => ['nullable', 'string', 'max:255', Rule::requiredIf($active && $singleUnit)],
                 'serial_override_reason' => ['nullable', 'string', 'max:255'],
-                'warranty_start' => ['nullable', 'date'],
-                'warranty_end' => ['nullable', 'date', 'after_or_equal:warranty_start'],
+                'warranty_start' => [$active ? 'required' : 'nullable', 'date'],
+                'warranty_end' => [$active ? 'required' : 'nullable', 'date', 'after_or_equal:warranty_start'],
                 'purchase_date' => ['nullable', 'date'],
                 'installation_date' => ['nullable', 'date', Rule::when($request->filled('purchase_date'), ['after_or_equal:purchase_date'])],
                 'description' => ['nullable', 'string'],
                 'remarks' => ['nullable', 'string'],
                 'asset_code' => ['nullable', 'string', 'max:40'],
                 'ip_address' => ['nullable', 'ip'],
-                'mac_address' => ['nullable', 'string', 'max:17', $macRule],
+                'mac_address' => [$active ? 'required' : 'nullable', 'string', 'max:17', $macRule],
                 'hostname' => ['nullable', 'string', 'max:253', $hostnameRule],
             ],
             \App\Support\ValidationCopy::messages(),

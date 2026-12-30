@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, LabelHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
 import { Link } from 'react-router-dom'
 import { formAlertMessage } from '@/lib/api'
-import { cn } from '@/lib/utils'
+import { cn, focusAdjacentControl } from '@/lib/utils'
 
 const controlClass =
   'w-full rounded-lg border border-line bg-card px-3 text-sm text-ink outline-none transition placeholder:text-muted/80 focus:border-ink focus:ring-2 focus:ring-ink/15 disabled:cursor-not-allowed disabled:bg-paper disabled:text-muted dark:focus:ring-ink/25'
@@ -86,7 +86,7 @@ export function Select({ className, children, ...props }: SelectHTMLAttributes<H
 
 export function Label({ className, required, children, ...props }: LabelHTMLAttributes<HTMLLabelElement> & { required?: boolean }) {
   return (
-    <label className={cn('mb-1.5 block text-sm font-medium text-ink', className)} {...props}>
+    <label className={cn('mb-1 block text-sm font-medium text-ink', className)} {...props}>
       {children}
       {required && <span className="ml-0.5 text-danger">*</span>}
     </label>
@@ -95,7 +95,7 @@ export function Label({ className, required, children, ...props }: LabelHTMLAttr
 
 export function FieldError({ message }: { message?: string }) {
   if (!message) return null
-  return <p className="mt-1.5 text-sm text-danger">{message}</p>
+  return <p className="mt-1 text-sm text-danger">{message}</p>
 }
 
 export function Field({
@@ -105,6 +105,7 @@ export function Field({
   error,
   hint,
   wide,
+  span,
   children,
 }: {
   label?: string
@@ -113,13 +114,16 @@ export function Field({
   error?: string
   hint?: string
   wide?: boolean
+  span?: 2 | 3
   children: ReactNode
 }) {
   return (
     <div
       data-field-error={error ? 'true' : undefined}
       className={cn(
-        wide && 'sm:col-span-2',
+        wide && 'sm:col-span-2 lg:col-span-4',
+        span === 2 && 'sm:col-span-2',
+        span === 3 && 'lg:col-span-3',
         error && '[&_input]:border-danger [&_input]:focus:border-danger [&_input]:focus:ring-danger/20 [&_button]:border-danger [&_select]:border-danger [&_textarea]:border-danger [&_[data-date-picker]]:border-danger [&_[data-date-picker]]:focus-within:border-danger [&_[data-date-picker]]:focus-within:ring-danger/20',
       )}
     >
@@ -129,7 +133,7 @@ export function Field({
         </Label>
       )}
       {children}
-      {hint && !error && <p className="mt-1.5 text-sm leading-5 text-muted">{hint}</p>}
+      {hint && !error && <p className="mt-1 text-xs leading-5 text-muted">{hint}</p>}
       <FieldError message={error} />
     </div>
   )
@@ -147,10 +151,10 @@ export function FormAlert({ error }: { error: unknown }) {
 
 export function FormPage({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
-    <div className="mx-auto w-full max-w-3xl">
-      <header className="mb-5">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{title}</h1>
-        {description && <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">{description}</p>}
+    <div className="mx-auto w-full max-w-6xl">
+      <header className="mb-3">
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">{title}</h1>
+        {description && <p className="mt-1 max-w-2xl text-sm leading-5 text-muted">{description}</p>}
       </header>
       {children}
     </div>
@@ -158,14 +162,14 @@ export function FormPage({ title, description, children }: { title: string; desc
 }
 
 export function FormCard({ children }: { children: ReactNode }) {
-  return <div className="space-y-6 rounded-2xl border border-line bg-card p-4 shadow-sm sm:p-6">{children}</div>
+  return <div className="space-y-3 rounded-xl border border-line bg-card p-3 shadow-sm sm:p-4">{children}</div>
 }
 
 export function FormSection({ id, title, description, children }: { id?: string; title: string; description?: string; children: ReactNode }) {
   return (
     <section id={id}>
-      <h2 className={description ? 'mb-1 text-sm font-semibold tracking-wide text-ink uppercase' : 'mb-4 text-sm font-semibold tracking-wide text-ink uppercase'}>{title}</h2>
-      {description && <p className="mb-4 text-sm leading-6 text-muted">{description}</p>}
+      {title && <h2 className={description ? 'mb-0.5 text-sm font-semibold tracking-wide text-ink uppercase' : 'mb-2 text-sm font-semibold tracking-wide text-ink uppercase'}>{title}</h2>}
+      {description && <p className="mb-2 text-sm leading-5 text-muted">{description}</p>}
       {children}
     </section>
   )
@@ -187,6 +191,10 @@ export function ComboBox({
   localFilter = true,
   onSearchChange,
   searchHint,
+  onAdvance,
+  emptyLabel,
+  createLabel,
+  onCreate,
 }: {
   id?: string
   value: string
@@ -201,6 +209,10 @@ export function ComboBox({
   localFilter?: boolean
   onSearchChange?: (query: string) => void
   searchHint?: string
+  onAdvance?: () => void
+  emptyLabel?: string
+  createLabel?: string
+  onCreate?: (query: string) => void
 }) {
   const listId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -247,7 +259,7 @@ export function ComboBox({
   }, [open])
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative w-full">
       <input className="sr-only" tabIndex={-1} value={value} required={required} readOnly aria-hidden="true" />
       <button
         id={id}
@@ -260,12 +272,20 @@ export function ComboBox({
           setQuery('')
           setOpen((current) => !current)
         }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') return
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(false)
+          if (!event.shiftKey && onAdvance) onAdvance()
+          else focusAdjacentControl(event.currentTarget, event.shiftKey)
+        }}
       >
         <span className={selected || (allowCustom && value) ? 'truncate' : 'truncate text-muted'}>{loading ? 'Loading…' : selected?.name ?? (allowCustom && value ? value : placeholder)}</span>
         <span className="ml-2 shrink-0 text-muted" aria-hidden="true">▾</span>
       </button>
       {open && (
-        <div className="absolute z-30 mt-1 w-full min-w-[12rem] rounded-lg border border-line bg-card p-2 shadow-lg">
+        <div data-tab-skip="" className="absolute z-30 mt-1 w-full min-w-[12rem] rounded-lg border border-line bg-card p-2 shadow-lg">
           <input
             ref={searchRef}
             value={query}
@@ -275,16 +295,31 @@ export function ComboBox({
             className="mb-2 h-10 w-full rounded-md border border-line bg-paper px-3 text-sm text-ink outline-none focus:border-ink"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (event.key === 'Tab') {
+                event.preventDefault()
+                event.stopPropagation()
+                if (filtered.length === 1 && query.trim()) onChange(String(filtered[0].id))
+                else if (canUseCustom) onChange(customValue)
+                setOpen(false)
+                const anchor = (id ? document.getElementById(id) : null) ?? rootRef.current?.querySelector('button') ?? null
+                window.setTimeout(() => {
+                  if (!event.shiftKey && onAdvance) onAdvance()
+                  else if (anchor) focusAdjacentControl(anchor, event.shiftKey)
+                }, 0)
+                return
+              }
               if (event.key === 'Enter') {
                 event.preventDefault()
                 if (filtered.length === 1) {
                   onChange(String(filtered[0].id))
                   setOpen(false)
+                  onAdvance?.()
                   return
                 }
                 if (canUseCustom) {
                   onChange(customValue)
                   setOpen(false)
+                  onAdvance?.()
                 }
               }
             }}
@@ -293,7 +328,7 @@ export function ComboBox({
           <ul id={listId} role="listbox" className="max-h-48 overflow-auto overscroll-contain sm:max-h-56">
             {allowClear && (
               <li>
-                <button type="button" className="w-full rounded-md px-2 py-2.5 text-left text-sm text-muted hover:bg-paper" onClick={() => { onChange(''); setOpen(false) }}>
+                <button type="button" tabIndex={-1} className="w-full rounded-md px-2 py-2.5 text-left text-sm text-muted hover:bg-paper" onClick={() => { onChange(''); setOpen(false); onAdvance?.() }}>
                   {placeholder}
                 </button>
               </li>
@@ -302,21 +337,24 @@ export function ComboBox({
               <li>
                 <button
                   type="button"
+                  tabIndex={-1}
                   className="w-full rounded-md px-2 py-2.5 text-left text-sm text-ink hover:bg-paper"
                   onClick={() => {
                     onChange(customValue)
                     setOpen(false)
+                    onAdvance?.()
                   }}
                 >
                   Use “{customValue}”
                 </button>
               </li>
             )}
-            {filtered.length === 0 && !canUseCustom && <li className="px-2 py-2.5 text-sm text-muted">No matches.</li>}
+            {filtered.length === 0 && !canUseCustom && <li className="px-2 py-2.5 text-sm text-muted">{options.length === 0 && !query.trim() ? (emptyLabel ?? 'No matches.') : 'No matches.'}</li>}
             {filtered.map((option) => (
               <li key={String(option.id)}>
                 <button
                   type="button"
+                  tabIndex={-1}
                   role="option"
                   aria-selected={String(option.id) === value}
                   className={cn(
@@ -326,6 +364,7 @@ export function ComboBox({
                   onClick={() => {
                     onChange(String(option.id))
                     setOpen(false)
+                    onAdvance?.()
                   }}
                 >
                   {option.name}
@@ -333,6 +372,19 @@ export function ComboBox({
               </li>
             ))}
           </ul>
+          {onCreate && createLabel && (
+            <button
+              type="button"
+              tabIndex={-1}
+              className="mt-2 w-full rounded-md border border-line px-2 py-2.5 text-left text-sm font-medium text-ink hover:bg-paper"
+              onClick={() => {
+                setOpen(false)
+                onCreate(query.trim())
+              }}
+            >
+              {query.trim() ? `Add “${query.trim()}”` : createLabel}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -340,7 +392,7 @@ export function ComboBox({
 }
 
 export function FormGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">{children}</div>
+  return <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-4">{children}</div>
 }
 
 export function Note({ children, tone = 'neutral', role }: { children: ReactNode; tone?: 'neutral' | 'danger'; role?: string }) {
@@ -359,7 +411,7 @@ export function Note({ children, tone = 'neutral', role }: { children: ReactNode
 
 export function DetailList({ items }: { items: { label: string; value: ReactNode }[] }) {
   return (
-    <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+    <dl className="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
       {items.map((item) => (
         <div key={item.label} className={typeof item.value === 'string' && item.value.length > 80 ? 'sm:col-span-2' : undefined}>
           <dt className="text-xs font-medium tracking-wide text-muted uppercase">{item.label}</dt>
@@ -382,7 +434,7 @@ export function FormActions({
   className?: string
 }) {
   return (
-    <div className={cn('flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3', className)}>
+    <div className={cn('flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-end sm:gap-2', className)}>
       {danger}
       {secondary}
       {primary}

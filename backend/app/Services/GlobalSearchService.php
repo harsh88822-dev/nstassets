@@ -6,7 +6,9 @@ use App\Models\Asset;
 use App\Models\AssetRma;
 use App\Models\Category;
 use App\Models\Contract;
+use App\Models\CustomerPo;
 use App\Models\Customer;
+use App\Models\EndCustomer;
 use App\Models\Location;
 use App\Models\Manufacturer;
 use App\Models\ProductType;
@@ -221,7 +223,7 @@ class GlobalSearchService
         if ($actor->hasPermission('customers', 'view')) {
             $items = Customer::query()
                 ->where(function (Builder $inner) use ($like): void {
-                    $inner->where('name', 'like', $like)->orWhere('code', 'like', $like);
+                    $inner->where('name', 'like', $like)->orWhere('email', 'like', $like);
                 })
                 ->orderBy('name')
                 ->limit($perGroup)
@@ -229,7 +231,7 @@ class GlobalSearchService
                 ->map(fn (Customer $row): array => [
                     'id' => $row->id,
                     'title' => $row->name,
-                    'subtitle' => $row->code ?? '',
+                    'subtitle' => $row->email ?? '',
                     'href' => '/customers/'.$row->id.'?view=1',
                     'badge' => 'Customer',
                 ])
@@ -237,6 +239,28 @@ class GlobalSearchService
                 ->all();
             if ($items !== []) {
                 $groups[] = ['key' => 'customers', 'label' => 'Customers', 'items' => $items];
+            }
+        }
+
+        if ($actor->hasPermission('end-customers', 'view')) {
+            $items = EndCustomer::query()
+                ->where(function (Builder $inner) use ($like): void {
+                    $inner->where('name', 'like', $like)->orWhere('email', 'like', $like);
+                })
+                ->orderBy('name')
+                ->limit($perGroup)
+                ->get()
+                ->map(fn (EndCustomer $row): array => [
+                    'id' => $row->id,
+                    'title' => $row->name,
+                    'subtitle' => $row->email ?? '',
+                    'href' => '/end-customers/'.$row->id.'?view=1',
+                    'badge' => 'End customer',
+                ])
+                ->values()
+                ->all();
+            if ($items !== []) {
+                $groups[] = ['key' => 'end-customers', 'label' => 'End customers', 'items' => $items];
             }
         }
 
@@ -263,6 +287,36 @@ class GlobalSearchService
                 ->all();
             if ($items !== []) {
                 $groups[] = ['key' => 'contracts', 'label' => 'Contracts', 'items' => $items];
+            }
+        }
+
+        if ($actor->hasPermission('customer-pos', 'view')) {
+            $items = CustomerPo::query()
+                ->visibleTo($actor)
+                ->with(['customer:id,name', 'endCustomer:id,name', 'project:id,name'])
+                ->where(function (Builder $inner) use ($like): void {
+                    $inner->where('po_number', 'like', $like)
+                        ->orWhere('purchase_order_number', 'like', $like)
+                        ->orWhere('tender_no', 'like', $like)
+                        ->orWhere('tender_description', 'like', $like)
+                        ->orWhereHas('customer', fn (Builder $customer) => $customer->where('name', 'like', $like))
+                        ->orWhereHas('endCustomer', fn (Builder $customer) => $customer->where('name', 'like', $like))
+                        ->orWhereHas('project', fn (Builder $project) => $project->where('name', 'like', $like));
+                })
+                ->orderByDesc('id')
+                ->limit($perGroup)
+                ->get()
+                ->map(fn (CustomerPo $row): array => [
+                    'id' => $row->id,
+                    'title' => $row->purchase_order_number ?: $row->po_number,
+                    'subtitle' => collect([$row->po_number, $row->tender_no, $row->customer?->name, $row->project?->name])->filter()->implode(' · '),
+                    'href' => '/customer-pos/'.$row->id.'?view=1',
+                    'badge' => 'Customer PO',
+                ])
+                ->values()
+                ->all();
+            if ($items !== []) {
+                $groups[] = ['key' => 'customer-pos', 'label' => 'Customer POs', 'items' => $items];
             }
         }
 

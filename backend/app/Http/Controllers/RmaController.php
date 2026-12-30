@@ -56,13 +56,15 @@ class RmaController extends Controller
         $validated = $request->validate([
             'asset_id' => ['required', 'integer', 'exists:assets,id'],
             'new_serial_number' => ['required', 'string', 'max:255'],
-            'rma_date' => ['nullable', 'date'],
+            'rma_date' => ['required', 'date'],
             'reason' => ['nullable', 'string', 'max:255'],
         ], [
+            ...\App\Support\ValidationCopy::messages(),
             'asset_id.required' => 'Select a serial number to replace.',
             'new_serial_number.required' => 'Enter the new serial number.',
+            'rma_date.required' => 'Enter the RMA date.',
             'rma_date.date' => 'Enter a valid RMA date.',
-        ]);
+        ], \App\Support\ValidationCopy::attributes());
 
         /** @var User $user */
         $user = $request->user();

@@ -5,17 +5,27 @@ import { toast } from 'sonner'
 import { PageActionBar } from '@/components/action-bar'
 import { DatePicker } from '@/components/date-picker'
 import { inactiveRowClass, isInactiveValue, RecordList, RowActions, StatusPill } from '@/components/record-list'
+import { LookupCombo } from '@/components/quick-add'
+import type { QuickCatalog } from '@/components/quick-add'
 import { Button, CheckField, ComboBox, DetailList, Field, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note, Textarea } from '@/components/ui'
 import { ApiError, api, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
 import { formatDate, formatDateTime } from '@/lib/utils'
 import { catalogByKey, LOCATION_PARENTS } from '@/lib/catalogs'
 import type { CatalogField } from '@/lib/catalogs'
 import { useAuth } from '@/lib/auth'
+import { finiteNumber, validEmail } from '@/lib/validate'
 
 type CatalogRecord = {
   id: number
-  is_system?: boolean
   [key: string]: unknown
+}
+
+type CurrencyHistoryRow = {
+  id: number
+  old_values: Record<string, unknown> | null
+  new_values: Record<string, unknown>
+  changed_by: string | null
+  changed_at: string | null
 }
 
 type Page = {
@@ -32,7 +42,7 @@ function labelOf(singular: string): string {
 
 function fieldBucket(field: CatalogField): 'classification' | 'details' | 'status' {
   if (field.kind === 'status' || field.kind === 'boolean' || field.name === 'slug' || field.name === 'sort_order') return 'status'
-  if (field.source || field.locationParent || field.places || field.options || field.name === 'model') return 'classification'
+  if (field.source || field.locationParent || (field.places && field.required) || field.options || field.name === 'model') return 'classification'
   return 'details'
 }
 
@@ -64,7 +74,7 @@ function blankValues(fields: CatalogField[]): Record<string, string> {
   const values: Record<string, string> = {}
   for (const field of fields) {
     if (field.kind === 'status') values[field.name] = 'active'
-    else if (field.kind === 'boolean') values[field.name] = 'true'
+    else if (field.kind === 'boolean') values[field.name] = field.defaultOn === false ? 'false' : 'true'
     else values[field.name] = ''
   }
   return values
@@ -84,6 +94,21 @@ function valuesFromRecord(fields: CatalogField[], record: CatalogRecord): Record
 
 function relationKey(field: CatalogField): string {
   return field.relation ?? field.name.replace(/_id$/, '')
+}
+
+function partyAddressesMatch(values: Record<string, unknown>): boolean {
+  const parts = ['address', 'state', 'city'] as const
+  const filled = parts.some((part) => String(values[`billing_${part}`] ?? '').trim() !== '')
+  return filled && parts.every((part) => String(values[`billing_${part}`] ?? '') === String(values[`shipping_${part}`] ?? ''))
+}
+
+function copyBillingToShipping(values: Record<string, string>): Record<string, string> {
+  return {
+    ...values,
+    shipping_address: values.billing_address ?? '',
+    shipping_state: values.billing_state ?? '',
+    shipping_city: values.billing_city ?? '',
+  }
 }
 
 function payloadFrom(fields: CatalogField[], values: Record<string, string>): Record<string, unknown> {
@@ -197,7 +222,7 @@ export function MasterListPage({ catalog }: { catalog: string }) {
           viewTo={`/${catalog}/${row.id}?view=1`}
           editTo={`/${catalog}/${row.id}`}
           canEdit={can(`${definition.permission}.edit`)}
-          canDelete={can(`${definition.permission}.delete`) && !row.is_system}
+          canDelete={can(`${definition.permission}.delete`)}
           onDelete={() => remove(row.id)}
         />
       )}
@@ -216,10 +241,12 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
   const editable = editing ? can(`${definition.permission}.edit`) : can(`${definition.permission}.create`)
   const [record, setRecord] = useState<CatalogRecord | null>(null)
   const [values, setValues] = useState<Record<string, string>>(() => blankValues(definition.fields))
+  const [sameAsBilling, setSameAsBilling] = useState(false)
   const [options, setOptions] = useState<Record<string, Option[]>>({})
   const [error, setError] = useState<unknown>(null)
   const [pending, setPending] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [currencyHistory, setCurrencyHistory] = useState<CurrencyHistoryRow[]>([])
 
   const dependencyKey = definition.fields
     .flatMap((field) => {
@@ -233,6 +260,7 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
     if (!id) {
       setRecord(null)
       setValues(blankValues(definition.fields))
+      setSameAsBilling(false)
       return
     }
     let cancelled = false
@@ -241,6 +269,7 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
         if (cancelled) return
         setRecord(response.data)
         setValues(valuesFromRecord(definition.fields, response.data))
+        setSameAsBilling(partyAddressesMatch(response.data))
       })
       .catch(() => {
         if (!cancelled) toast.error(`This ${definition.singular} could not be loaded.`)
@@ -248,7 +277,25 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
     return () => {
       cancelled = true
     }
-  }, [catalog, definition.fields, definition.singular, id])
+  }, [catalog, definition.fields, definition.singular, id, viewing])
+
+  useEffect(() => {
+    if (catalog !== 'currencies' || !id) {
+      setCurrencyHistory([])
+      return
+    }
+    let cancelled = false
+    api<{ data: CurrencyHistoryRow[] }>(`/api/v1/currencies/${id}/history`)
+      .then((response) => {
+        if (!cancelled) setCurrencyHistory(response.data)
+      })
+      .catch(() => {
+        if (!cancelled) setCurrencyHistory([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [catalog, id, viewing, record?.updated_at])
 
   useEffect(() => {
     const fields = definition.fields.filter((field) => field.source || field.locationParent || field.places)
@@ -331,6 +378,9 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
           }
         }
       }
+      if ((catalog === 'customers' || catalog === 'end-customers') && sameAsBilling) {
+        return copyBillingToShipping(next)
+      }
       return next
     })
   }
@@ -357,14 +407,29 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
     const local: Record<string, string> = {}
     for (const field of definition.fields) {
       if (!visible(field) || field.readOnly || (field.hideOnCreate && !editing)) continue
-      if (!field.required) continue
       const value = values[field.name] ?? ''
-      if (value.trim() === '') {
+      if (field.required && value.trim() === '') {
         const label = field.label.toLowerCase()
         local[field.name] = field.kind === 'select' || field.kind === 'status' || Boolean(field.source) || Boolean(field.places)
           ? `Select ${label === 'status' ? 'Active or Inactive' : `a ${label}`}.`
           : `Enter a ${label}.`
+        continue
       }
+      if (field.kind === 'email' && value.trim() && !validEmail(value)) {
+        local[field.name] = 'Enter a valid email address.'
+      }
+      if (field.kind === 'number' && value.trim() && finiteNumber(value) === null) {
+        local[field.name] = 'Enter a valid number.'
+      }
+    }
+    if (catalog === 'contracts') {
+      const start = values.start_date ?? ''
+      const end = values.end_date ?? ''
+      if (start && end && end < start) local.end_date = 'End date cannot be before the start date.'
+    }
+    if (catalog === 'customers' || catalog === 'end-customers') {
+      if ((values.billing_city ?? '').trim() && !(values.billing_state ?? '').trim()) local.billing_state = 'Select a billing state.'
+      if (!sameAsBilling && (values.shipping_city ?? '').trim() && !(values.shipping_state ?? '').trim()) local.shipping_state = 'Select a shipping state.'
     }
     if (Object.keys(local).length) {
       const failed = validationError(local)
@@ -376,7 +441,8 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
 
     try {
       await ensureCsrf()
-      const body = JSON.stringify(payloadFrom(definition.fields, values))
+      const saved = sameAsBilling ? copyBillingToShipping(values) : values
+      const body = JSON.stringify(payloadFrom(definition.fields, saved))
       if (editing) {
         await api(`/api/v1/${catalog}/${id}`, { method: 'PUT', body })
         toast.success(`${labelOf(definition.singular)} updated.`)
@@ -430,23 +496,41 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
     return true
   }
 
-  const groups = [
+  const classificationFields = definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'classification')
+  const detailFields = definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'details')
+  const statusFields = definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'status')
+  const partyCatalog = catalog === 'customers' || catalog === 'end-customers'
+  const groups = (partyCatalog ? [
     {
-      title: 'Classification',
-      description: catalog === 'locations' ? 'Select the state, then the city for this location.' : catalog === 'product-types' ? 'Choose the category, subcategory, and brand. The model is typed on this product.' : 'Related records come first. Each following list uses the choice above it.',
-      fields: definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'classification'),
+      title: '',
+      fields: definition.fields.filter((field) => visible(field) && !field.name.startsWith('billing_') && !field.name.startsWith('shipping_')),
     },
     {
-      title: 'Details',
-      description: catalog === 'product-types' && !editing ? 'A product number is assigned when you save. The model is stored with this product.' : catalog === 'locations' ? 'The full address and the alias used everywhere this location appears.' : 'The name and the other information stored on this record.',
-      fields: definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'details'),
+      title: 'Billing address',
+      description: 'Address used for billing. Select the state, then the city.',
+      fields: definition.fields.filter((field) => visible(field) && field.name.startsWith('billing_')),
     },
     {
-      title: 'Availability',
-      description: 'Inactive records stay in history and drop out of new dropdowns.',
-      fields: definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'status'),
+      title: 'Shipping address',
+      description: 'Address used for delivery. Select the state, then the city.',
+      fields: definition.fields.filter((field) => visible(field) && field.name.startsWith('shipping_')),
     },
-  ].filter((group) => group.fields.length > 0)
+  ] : [
+    {
+      title: classificationFields.length && detailFields.length ? 'Classification' : '',
+      description: classificationFields.length && detailFields.length
+        ? (catalog === 'locations' ? 'Select the state, then the city for this location.' : catalog === 'product-types' ? 'Choose the category, subcategory, and brand. The model is typed on this product.' : 'Related records come first. Each following list uses the choice above it.')
+        : undefined,
+      fields: classificationFields,
+    },
+    {
+      title: classificationFields.length && detailFields.length ? 'Details' : '',
+      description: classificationFields.length && detailFields.length
+        ? (catalog === 'product-types' && !editing ? 'A product number is assigned when you save.' : catalog === 'locations' ? 'The full address and the alias used everywhere this location appears.' : 'The name and the other information stored on this record.')
+        : undefined,
+      fields: [...detailFields, ...statusFields],
+    },
+  ]).filter((group) => group.fields.length > 0)
 
   const heading = viewing
     ? values.name || values.contract_number || labelOf(definition.singular)
@@ -470,17 +554,16 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
         editTo={viewing && editable ? `/${catalog}/${id}` : undefined}
         canView={editing && !viewing}
         canEdit={viewing && editable}
-        canDelete={editing && can(`${definition.permission}.delete`) && !record?.is_system}
+        canDelete={editing && can(`${definition.permission}.delete`)}
         confirmingDelete={confirmingDelete}
         onDelete={() => void remove()}
         onCancelDelete={() => setConfirmingDelete(false)}
       />
       {confirmingDelete && <div className="mb-4"><Note tone="danger">If this {definition.singular} is still used, set its status to Inactive instead of deleting it.</Note></div>}
       {viewing ? (
-        <div className="space-y-4">
-          {record?.is_system && <Note>This is a built-in status. It stays active and cannot be deleted.</Note>}
+        <div className="space-y-3">
           {groups.map((group) => (
-            <FormCard key={group.title}>
+            <FormCard key={group.title || 'details'}>
               <FormSection title={group.title}>
                 <DetailList items={group.fields.map((field) => ({ label: fieldLabel(field, values), value: shown(field) }))} />
               </FormSection>
@@ -496,20 +579,37 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
               ]} />
             </FormSection>
           </FormCard>
+          {catalog === 'currencies' && <CurrencyHistory history={currencyHistory} />}
         </div>
       ) : (
-        <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
+        <form className="space-y-3" onSubmit={(event) => void onSubmit(event)} noValidate>
           <FormAlert error={error} />
-          {record?.is_system && <Note>This is a built-in status. It stays active and cannot be deleted.</Note>}
           {groups.map((group) => (
-            <FormCard key={group.title}>
-              <FormSection title={group.title} description={group.description}>
-                <FormGrid>
-                  {group.fields.map((field) => renderField(field))}
-                </FormGrid>
+            <FormCard key={group.title || 'details'}>
+              <FormSection title={group.title} description={group.title === 'Shipping address' && sameAsBilling ? 'Shipping uses the billing address.' : group.description}>
+                {group.title === 'Shipping address' && partyCatalog && (
+                  <div className="mb-2">
+                    <CheckField
+                      label="Same as billing address"
+                      checked={sameAsBilling}
+                      disabled={!editable}
+                      onChange={(event) => {
+                        const checked = event.target.checked
+                        setSameAsBilling(checked)
+                        if (checked) setValues((current) => copyBillingToShipping(current))
+                      }}
+                    />
+                  </div>
+                )}
+                {!(group.title === 'Shipping address' && sameAsBilling) && (
+                  <FormGrid>
+                    {group.fields.map((field) => renderField(field))}
+                  </FormGrid>
+                )}
               </FormSection>
             </FormCard>
           ))}
+          {catalog === 'currencies' && editing && <CurrencyHistory history={currencyHistory} />}
           <FormActions
             primary={editable ? <Button className="w-full sm:w-auto" type="submit" disabled={pending}>{pending ? 'Saving…' : 'Save'}</Button> : undefined}
             secondary={<Button className="w-full sm:w-auto" type="button" variant="secondary" onClick={() => navigate(`/${catalog}`)}>Cancel</Button>}
@@ -522,16 +622,36 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
   function renderField(field: CatalogField) {
     const parentType = field.locationParent ? LOCATION_PARENTS[values.type ?? ''] : null
     const label = parentType ? `Parent ${parentType}` : field.label
-    const locked = !editable || field.readOnly || (field.name === 'is_active' && record?.is_system)
-    const wide = field.kind === 'textarea' || field.kind === 'boolean' || field.name === 'description' || field.name === 'address'
+    const locked = !editable || field.readOnly
+    const partyAddress = field.name === 'billing_address' || field.name === 'shipping_address'
+    const wide = !partyAddress && (field.kind === 'textarea' || field.name === 'description' || field.name === 'address')
     const parentMissing = Boolean(field.filterBy && !values[field.filterBy.field])
-    const placeholder = parentMissing ? `Select ${field.filterBy?.field.replace(/_id$/, '').replaceAll('-', ' ')} first` : `Select ${label.toLowerCase()}`
+    const parentLabel = definition.fields.find((item) => item.name === field.filterBy?.field)?.label
+    const placeholder = parentMissing ? `Select ${parentLabel ? parentLabel.toLowerCase() : field.filterBy?.field.replace(/_id$/, '').replaceAll('-', ' ')} first` : `Select ${label.toLowerCase()}`
     return (
-      <Field key={field.name} wide={wide} label={field.kind === 'boolean' ? undefined : label} htmlFor={field.name} required={field.required} error={fieldError(error, field.name)}>
+      <Field key={field.name} wide={wide} span={partyAddress ? 2 : undefined} label={field.kind === 'boolean' ? undefined : label} htmlFor={field.name} required={field.required} error={fieldError(error, field.name)}>
         {field.kind === 'boolean' ? (
           <CheckField label={label} checked={values[field.name] === 'true'} disabled={locked} onChange={(event) => changeField(field.name, event.target.checked ? 'true' : 'false')} />
         ) : field.kind === 'textarea' ? (
           <Textarea id={field.name} rows={3} value={values[field.name] ?? ''} disabled={locked} placeholder={field.label} onChange={(event) => changeField(field.name, event.target.value)} />
+        ) : field.source && isQuickCatalog(field.source) ? (
+          <LookupCombo
+            id={field.name}
+            catalog={field.source}
+            required={field.required}
+            value={values[field.name] ?? ''}
+            options={choices(field)}
+            disabled={locked || parentMissing}
+            placeholder={placeholder}
+            createDefaults={field.filterBy && values[field.filterBy.field] ? { [field.filterBy.param]: values[field.filterBy.field] } : undefined}
+            onChange={(value) => changeField(field.name, value)}
+            onCreated={(record) => {
+              setOptions((current) => ({
+                ...current,
+                [field.name]: [...(current[field.name] ?? []).filter((item) => item.id !== record.id), { id: record.id, name: record.name }],
+              }))
+            }}
+          />
         ) : field.source || field.locationParent || field.places ? (
           <ComboBox
             id={field.name}
@@ -585,6 +705,53 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
       </Field>
     )
   }
+}
+
+function CurrencyHistory({ history }: { history: CurrencyHistoryRow[] }) {
+  return (
+    <FormCard>
+      <FormSection title="Edit history">
+        {history.length === 0 ? <p className="text-sm text-muted">No currency changes yet.</p> : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-left text-sm">
+              <thead className="text-xs tracking-wide text-muted uppercase">
+                <tr>
+                  <th className="px-2 py-2 font-medium">Changed at</th>
+                  <th className="px-2 py-2 font-medium">Changed by</th>
+                  <th className="px-2 py-2 font-medium">Previous</th>
+                  <th className="px-2 py-2 font-medium">New</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.map((row) => (
+                  <tr key={row.id} className="border-t border-line">
+                    <td className="px-2 py-2">{formatDateTime(row.changed_at)}</td>
+                    <td className="px-2 py-2">{row.changed_by ?? 'System'}</td>
+                    <td className="px-2 py-2">{currencyLabel(row.old_values)}</td>
+                    <td className="px-2 py-2">{currencyLabel(row.new_values)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </FormSection>
+    </FormCard>
+  )
+}
+
+function currencyLabel(values: Record<string, unknown> | null): string {
+  if (!values) return '—'
+  const code = String(values.code ?? '')
+  const name = String(values.name ?? '')
+  const symbol = String(values.symbol ?? '')
+  const status = String(values.status ?? '')
+  const isDefault = values.is_default === true || values.is_default === 1 || values.is_default === '1' ? 'Default' : 'Not default'
+  return [code, name, symbol, isDefault, status].filter(Boolean).join(' · ')
+}
+
+function isQuickCatalog(source: string): source is QuickCatalog {
+  return ['customers', 'end-customers', 'projects', 'categories', 'subcategories', 'manufacturers', 'product-types', 'locations', 'contracts'].includes(source)
 }
 
 function fieldLabel(field: CatalogField, values: Record<string, string>): string {

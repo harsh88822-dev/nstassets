@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\Asset;
 use App\Models\AssetStatus;
 use App\Models\Category;
-use App\Models\Customer;
+use App\Models\EndCustomer;
 use App\Models\ImportError;
 use App\Models\ImportHistory;
 use App\Models\Location;
@@ -430,10 +430,16 @@ class AssetImportService
 
         $customerId = null;
         if (($row['customer_code'] ?? '') !== '') {
-            $customer = Customer::query()->where('code', $row['customer_code'])->where('status', 'active')->first();
+            $customer = EndCustomer::query()
+                ->where('status', 'active')
+                ->where(function ($query) use ($row): void {
+                    $query->where('code', $row['customer_code'])->orWhere('name', $row['customer_code']);
+                })
+                ->orderByRaw('case when code = ? then 0 else 1 end', [$row['customer_code']])
+                ->first();
             if (! $customer) {
                 throw ValidationException::withMessages([
-                    'customer_code' => "Row {$rowNumber}: Customer code {$row['customer_code']} was not found.",
+                    'customer_code' => "Row {$rowNumber}: End customer {$row['customer_code']} was not found.",
                 ]);
             }
             $customerId = $customer->id;
@@ -454,6 +460,7 @@ class AssetImportService
 
         return [
             'product_type_id' => $product->id,
+            'active_passive' => 'active',
             'project_id' => $project->id,
             'location_id' => $location->id,
             'asset_status_id' => $status->id,

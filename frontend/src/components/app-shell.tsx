@@ -4,6 +4,8 @@ import {
   Building2,
   FileText,
   FolderKanban,
+  ClipboardList,
+  PackagePlus,
   Cloud,
   HardDrive,
   Layers,
@@ -23,6 +25,8 @@ import {
   Tags,
   UserRound,
   Users,
+  Contact,
+  Coins,
   X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -59,6 +63,9 @@ const groups: NavGroup[] = [
     items: [
       { to: '/assets', label: 'Assets', permission: 'assets.view', icon: HardDrive },
       { to: '/saas', label: 'SAAS', permission: 'saas.view', icon: Cloud },
+      { to: '/customer-pos', label: 'Customer PO', permission: 'customer-pos.view', icon: ClipboardList },
+      { to: '/vendor-orders', label: 'Vendor Orders', permission: 'vendor-orders.view', icon: ClipboardList },
+      { to: '/po-assets', label: 'PO Assets', permission: 'assets.create', icon: PackagePlus },
       { to: '/rma', label: 'RMA', permission: 'rma.view', icon: RefreshCw },
     ],
   },
@@ -77,6 +84,7 @@ const groups: NavGroup[] = [
       { to: '/projects', label: 'Projects', permission: 'projects.view', icon: FolderKanban },
       { to: '/locations', label: 'Locations', permission: 'locations.view', icon: MapPin },
       { to: '/customers', label: 'Customers', permission: 'customers.view', icon: Building2 },
+      { to: '/end-customers', label: 'End Customers', permission: 'end-customers.view', icon: Contact },
       { to: '/contracts', label: 'Contracts', permission: 'contracts.view', icon: FileText },
     ],
   },
@@ -84,6 +92,7 @@ const groups: NavGroup[] = [
     label: 'Settings',
     items: [
       { to: '/asset-statuses', label: 'Asset statuses', permission: 'assets.view', icon: ListChecks },
+      { to: '/currencies', label: 'Currency', permission: 'settings.view', icon: Coins },
       { to: '/activity', label: 'Activity', permission: 'activity.view', icon: History },
       { to: '/users', label: 'Users', permission: 'users.view', icon: Users },
     ],
@@ -213,7 +222,7 @@ export function AppShell() {
             </Button>
           </div>
         </header>
-        <main className="flex-1 overflow-auto px-4 py-6 md:px-8 md:py-8">
+        <main className="flex-1 overflow-auto px-4 py-4 md:px-6 md:py-5">
           <Outlet />
         </main>
       </div>

@@ -148,27 +148,11 @@ class AssetService
                 ->first();
 
             if ($contract) {
-                if ($customerId && $contract->customer_id !== $customerId) {
-                    throw ValidationException::withMessages([
-                        'contract_number' => 'This contract number belongs to another customer.',
-                    ]);
-                }
-                $customerId = $contract->customer_id;
                 $contractId = $contract->id;
             } else {
-                if (! $customerId) {
-                    throw ValidationException::withMessages([
-                        'customer_id' => 'Select an end customer to add this contract number.',
-                    ]);
-                }
-
-                $contract = Contract::query()->create([
-                    'contract_number' => $contractNumber,
-                    'customer_id' => $customerId,
-                    'project_id' => $this->nullableInt($data['project_id'] ?? null),
-                    'status' => 'active',
+                throw ValidationException::withMessages([
+                    'contract_number' => 'Add this contract number under Contracts first.',
                 ]);
-                $contractId = $contract->id;
             }
         }
 
@@ -221,6 +205,7 @@ class AssetService
 
         return [
             'product_type_id' => $product->id,
+            'active_passive' => $data['active_passive'],
             'category_id' => $product->category_id,
             'subcategory_id' => $product->subcategory_id,
             'manufacturer_id' => $product->manufacturer_id,

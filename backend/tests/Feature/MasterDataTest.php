@@ -115,6 +115,7 @@ class MasterDataTest extends TestCase
         ])->assertCreated()->json('data');
 
         $this->assertSame('C9200', $created['model']['name']);
+        $this->assertArrayNotHasKey('hsn_number', $created);
         $this->assertDatabaseHas('models', [
             'manufacturer_id' => $manufacturer->id,
             'name' => 'C9200',
@@ -204,6 +205,31 @@ class MasterDataTest extends TestCase
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.contract_number', 'C-100');
 
+        $endCustomer = $this->postJson('/api/v1/end-customers', [
+            'name' => 'North Plant Site',
+            'code' => 'NP',
+            'contact_person' => 'Riya',
+            'email' => 'riya@example.com',
+            'phone' => '9999999999',
+            'billing_address' => 'Plant road',
+            'billing_city' => 'Ahmedabad',
+            'billing_state' => 'Gujarat',
+            'shipping_address' => 'Warehouse road',
+            'shipping_city' => 'Surat',
+            'shipping_state' => 'Gujarat',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->assertSame('North Plant Site', $endCustomer['name']);
+        $this->assertSame('Plant road', $endCustomer['billing_address']);
+        $this->assertSame('Warehouse road', $endCustomer['shipping_address']);
+        $this->getJson('/api/v1/end-customers?dropdown=1')
+            ->assertOk()
+            ->assertJsonPath('data.0.code', 'NP');
+        $this->getJson('/api/v1/customers/'.$customer['id'])
+            ->assertOk()
+            ->assertJsonPath('data.name', 'North Plant');
+
         $cisco = $this->postJson('/api/v1/manufacturers', [
             'name' => 'Cisco',
             'status' => 'active',
@@ -232,6 +258,95 @@ class MasterDataTest extends TestCase
             ->assertJsonPath('data.0.name', 'C9300');
     }
 
+    public function test_customers_and_end_customers_save_billing_and_shipping_addresses(): void
+    {
+        $this->signIn($this->userWithRole('super-admin'));
+
+        $payload = [
+            'name' => 'Billing Party',
+            'code' => 'BP',
+            'billing_address' => 'Billing street',
+            'billing_state' => 'Gujarat',
+            'billing_city' => 'Ahmedabad',
+            'shipping_address' => 'Shipping street',
+            'shipping_state' => 'Maharashtra',
+            'shipping_city' => 'Mumbai',
+            'status' => 'active',
+        ];
+
+        $customer = $this->postJson('/api/v1/customers', $payload)->assertCreated()->json('data');
+        $this->assertSame('Billing street', $customer['billing_address']);
+        $this->assertSame('Mumbai', $customer['shipping_city']);
+        $this->getJson('/api/v1/customers?search=Shipping%20street')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $customer['id']);
+
+        $this->putJson('/api/v1/customers/'.$customer['id'], [
+            ...$payload,
+            'shipping_city' => 'Pune',
+        ])->assertOk()->assertJsonPath('data.shipping_city', 'Pune');
+
+        $endCustomer = $this->postJson('/api/v1/end-customers', [
+            ...$payload,
+            'code' => 'BPE',
+        ])->assertCreated()->json('data');
+        $this->assertSame('Ahmedabad', $endCustomer['billing_city']);
+        $this->assertSame('Shipping street', $endCustomer['shipping_address']);
+
+        $this->postJson('/api/v1/customers', [
+            'name' => 'Missing state',
+            'code' => 'MS',
+            'billing_city' => 'Ahmedabad',
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['billing_state']);
+
+        $this->postJson('/api/v1/end-customers', [
+            'name' => 'Missing shipping state',
+            'code' => 'MSE',
+            'shipping_city' => 'Surat',
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['shipping_state']);
+    }
+
+    public function test_customers_and_end_customers_can_be_saved_without_a_code(): void
+    {
+        $this->signIn($this->userWithRole('super-admin'));
+
+        $customer = $this->postJson('/api/v1/customers', [
+            'name' => 'No Code Customer',
+            'billing_address' => 'Same street',
+            'billing_state' => 'Gujarat',
+            'billing_city' => 'Ahmedabad',
+            'shipping_address' => 'Same street',
+            'shipping_state' => 'Gujarat',
+            'shipping_city' => 'Ahmedabad',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->assertNotSame('', $customer['code']);
+        $this->assertSame('Same street', $customer['shipping_address']);
+        $this->assertSame('Ahmedabad', $customer['shipping_city']);
+
+        $this->putJson('/api/v1/customers/'.$customer['id'], [
+            'name' => 'No Code Customer Updated',
+            'billing_address' => 'Same street',
+            'billing_state' => 'Gujarat',
+            'billing_city' => 'Ahmedabad',
+            'shipping_address' => 'Same street',
+            'shipping_state' => 'Gujarat',
+            'shipping_city' => 'Ahmedabad',
+            'status' => 'active',
+        ])->assertOk()->assertJsonPath('data.code', $customer['code']);
+
+        $endCustomer = $this->postJson('/api/v1/end-customers', [
+            'name' => 'No Code End Customer',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->assertNotSame('', $endCustomer['code']);
+        $this->assertNotSame($customer['code'], $endCustomer['code']);
+    }
+
     public function test_product_numbers_are_generated_once_and_never_reused(): void
     {
         $admin = $this->userWithRole('admin');
@@ -256,16 +371,25 @@ class MasterDataTest extends TestCase
         $this->assertSoftDeleted(ProductType::class, ['id' => $first['id']]);
     }
 
-    public function test_built_in_statuses_cannot_be_deleted(): void
+    public function test_asset_statuses_can_be_edited_and_deleted(): void
     {
         $admin = $this->userWithRole('admin');
         $this->signIn($admin);
 
-        $active = $this->getJson('/api/v1/asset-statuses')->assertOk()->json('data.0.id');
+        $builtIn = $this->getJson('/api/v1/asset-statuses')->assertOk()->json('data.0');
 
-        $this->deleteJson('/api/v1/asset-statuses/'.$active)
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors(['record']);
+        $this->putJson('/api/v1/asset-statuses/'.$builtIn['id'], [
+            'name' => 'Ready',
+            'description' => 'Renamed built-in status',
+            'sort_order' => 1,
+            'is_active' => false,
+        ])->assertOk()
+            ->assertJsonPath('data.name', 'Ready')
+            ->assertJsonPath('data.is_active', false)
+            ->assertJsonPath('data.slug', $builtIn['slug']);
+
+        $this->deleteJson('/api/v1/asset-statuses/'.$builtIn['id'])->assertOk();
+        $this->assertDatabaseMissing('asset_statuses', ['id' => $builtIn['id']]);
 
         $custom = $this->postJson('/api/v1/asset-statuses', [
             'name' => 'In transit',

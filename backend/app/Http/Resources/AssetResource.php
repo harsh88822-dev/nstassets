@@ -19,6 +19,7 @@ class AssetResource extends JsonResource
             'asset_code' => $this->asset_code,
             'qr_reference' => $this->qr_reference,
             'product_type_id' => $this->product_type_id,
+            'active_passive' => $this->active_passive,
             'product_number' => $this->productType?->product_number,
             'product_name' => $this->productType?->name,
             'project_id' => $this->project_id,

@@ -43,6 +43,7 @@ class RmaTest extends TestCase
             'project_id' => $project->id,
             'location_id' => $location->id,
             'asset_status_id' => $status->id,
+            'active_passive' => 'passive',
             'serial_number' => 'SN-OLD-1',
         ])->assertCreated()->json('data.0');
 

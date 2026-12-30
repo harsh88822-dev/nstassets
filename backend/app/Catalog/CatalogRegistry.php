@@ -5,7 +5,9 @@ namespace App\Catalog;
 use App\Models\AssetStatus;
 use App\Models\Category;
 use App\Models\Contract;
+use App\Models\Currency;
 use App\Models\Customer;
+use App\Models\EndCustomer;
 use App\Models\EquipmentModel;
 use App\Models\Location;
 use App\Models\Manufacturer;
@@ -16,6 +18,7 @@ use App\Services\IdentifierService;
 use App\Support\ReferenceGuard;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -37,6 +40,7 @@ class CatalogRegistry
                 'contracts' => fn (Project $record) => ReferenceGuard::count('contracts', 'project_id', $record->id),
                 'assets' => fn (Project $record) => ReferenceGuard::count('assets', 'project_id', $record->id),
                 'SAAS subscriptions' => fn (Project $record) => ReferenceGuard::count('saas_subscriptions', 'project_id', $record->id),
+                'customer POs' => fn (Project $record) => ReferenceGuard::count('customer_pos', 'project_id', $record->id),
                 'user access' => fn (Project $record) => ReferenceGuard::count('user_projects', 'project_id', $record->id, false),
             ], unique: ['code' => 'projects']),
             'categories' => self::simple(Category::class, 'categories', ['name'], [
@@ -48,6 +52,7 @@ class CatalogRegistry
                 'products' => fn (Category $record) => ReferenceGuard::count('product_types', 'category_id', $record->id),
                 'assets' => fn (Category $record) => ReferenceGuard::count('assets', 'category_id', $record->id),
                 'SAAS subscriptions' => fn (Category $record) => ReferenceGuard::count('saas_subscriptions', 'category_id', $record->id),
+                'customer PO lines' => fn (Category $record) => ReferenceGuard::count('customer_po_items', 'category_id', $record->id, false),
             ], unique: ['name' => 'categories']),
             'subcategories' => [
                 'model' => Subcategory::class,
@@ -58,6 +63,7 @@ class CatalogRegistry
                 'references' => [
                     'products' => fn (Subcategory $record) => ReferenceGuard::count('product_types', 'subcategory_id', $record->id),
                     'assets' => fn (Subcategory $record) => ReferenceGuard::count('assets', 'subcategory_id', $record->id),
+                    'customer PO lines' => fn (Subcategory $record) => ReferenceGuard::count('customer_po_items', 'subcategory_id', $record->id, false),
                 ],
                 'rules' => fn (Request $request, ?Model $record) => [
                     'category_id' => ['required', 'integer', 'exists:categories,id'],
@@ -125,21 +131,15 @@ class CatalogRegistry
                     return $data;
                 },
             ],
-            'customers' => self::simple(Customer::class, 'customers', ['name', 'code', 'email'], [
-                'name' => ['required', 'string', 'max:255'],
-                'code' => ['required', 'string', 'max:255'],
-                'contact_person' => ['nullable', 'string', 'max:255'],
-                'email' => ['nullable', 'email', 'max:255'],
-                'phone' => ['nullable', 'string', 'max:40'],
-                'address' => ['nullable', 'string'],
-                'city' => ['nullable', 'string', 'max:255'],
-                'country' => ['nullable', 'string', 'max:255'],
-                'status' => ['required', Rule::in(['active', 'inactive'])],
-            ], [
+            'customers' => self::party(Customer::class, 'customers', 'customers', [
                 'contracts' => fn (Customer $record) => ReferenceGuard::count('contracts', 'customer_id', $record->id),
-                'assets' => fn (Customer $record) => ReferenceGuard::count('assets', 'customer_id', $record->id),
-                'SAAS subscriptions' => fn (Customer $record) => ReferenceGuard::count('saas_subscriptions', 'customer_id', $record->id),
-            ], unique: ['code' => 'customers']),
+                'customer POs' => fn (Customer $record) => ReferenceGuard::count('customer_pos', 'customer_id', $record->id),
+            ]),
+            'end-customers' => self::party(EndCustomer::class, 'end-customers', 'end_customers', [
+                'assets' => fn (EndCustomer $record) => ReferenceGuard::count('assets', 'customer_id', $record->id),
+                'SAAS subscriptions' => fn (EndCustomer $record) => ReferenceGuard::count('saas_subscriptions', 'customer_id', $record->id),
+                'customer POs' => fn (EndCustomer $record) => ReferenceGuard::count('customer_pos', 'end_customer_id', $record->id),
+            ]),
             'contracts' => [
                 'model' => Contract::class,
                 'permission' => 'contracts',
@@ -176,6 +176,7 @@ class CatalogRegistry
                 'references' => [
                     'assets' => fn (ProductType $record) => ReferenceGuard::count('assets', 'product_type_id', $record->id),
                     'SAAS subscriptions' => fn (ProductType $record) => ReferenceGuard::count('saas_subscriptions', 'product_type_id', $record->id),
+                    'customer PO lines' => fn (ProductType $record) => ReferenceGuard::count('customer_po_items', 'product_type_id', $record->id, false),
                 ],
                 'rules' => fn (Request $request, ?Model $record) => [
                     'name' => ['required', 'string', 'max:255'],
@@ -254,23 +255,171 @@ class CatalogRegistry
                 },
                 'updating' => function (array $data, Model $record): array {
                     unset($data['slug'], $data['is_system']);
-                    if ($record->is_system && ! $data['is_active']) {
-                        throw ValidationException::withMessages([
-                            'is_active' => 'Built-in statuses stay active. Add a custom status if you need another value.',
-                        ]);
+
+                    return $data;
+                },
+            ],
+            'currencies' => [
+                'model' => Currency::class,
+                'permission' => 'settings',
+                'search' => ['code', 'name', 'symbol'],
+                'with' => [],
+                'filters' => [],
+                'defaultSort' => 'code',
+                'references' => [],
+                'rules' => fn (Request $request, ?Model $record) => [
+                    'code' => ['required', 'string', 'max:8', Rule::unique('currencies', 'code')->whereNull('deleted_at')->ignore($record)],
+                    'name' => ['required', 'string', 'max:255'],
+                    'symbol' => ['required', 'string', 'max:8'],
+                    'is_default' => ['required', 'boolean'],
+                    'status' => ['required', Rule::in(['active', 'inactive'])],
+                ],
+                'prepare' => function (array $data, ?Model $record): array {
+                    $data['code'] = strtoupper(trim((string) $data['code']));
+                    $data['symbol'] = trim((string) $data['symbol']);
+
+                    return self::prepareDefault($data, $record, Currency::class, 'currency');
+                },
+                'creating' => function (array $data): array {
+                    self::claimDefault(Currency::class, (bool) $data['is_default']);
+                    if ($data['is_default']) {
+                        self::rememberCurrency($data['code']);
+                    }
+
+                    return $data;
+                },
+                'updating' => function (array $data, Model $record): array {
+                    self::claimDefault(Currency::class, (bool) $data['is_default'], $record->getKey());
+                    if ($data['is_default']) {
+                        self::rememberCurrency($data['code']);
                     }
 
                     return $data;
                 },
                 'deleting' => function (Model $record): void {
-                    if ($record->is_system) {
-                        throw ValidationException::withMessages([
-                            'record' => 'Built-in statuses cannot be deleted.',
-                        ]);
-                    }
+                    self::guardDefaultDelete($record, 'currency');
                 },
             ],
         ];
+    }
+
+    /**
+     * @param  class-string<Model>  $model
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private static function prepareDefault(array $data, ?Model $record, string $model, string $label): array
+    {
+        $data['is_default'] = (bool) $data['is_default'];
+        $hasDefault = $model::query()->where('is_default', true)->when($record, fn ($query) => $query->whereKeyNot($record->getKey()))->exists();
+
+        if (! $hasDefault) {
+            $data['is_default'] = true;
+            $data['status'] = 'active';
+        }
+
+        if ($record?->is_default && (! $data['is_default'] || $data['status'] !== 'active')) {
+            throw ValidationException::withMessages([
+                'is_default' => 'Choose another '.$label.' as the default before changing this one.',
+            ]);
+        }
+
+        if ($data['is_default'] && $data['status'] !== 'active') {
+            throw ValidationException::withMessages([
+                'status' => 'The default '.$label.' must stay active.',
+            ]);
+        }
+
+        return $data;
+    }
+
+    /**
+     * @param  class-string<Model>  $model
+     */
+    private static function claimDefault(string $model, bool $isDefault, mixed $ignoreId = null): void
+    {
+        if (! $isDefault) {
+            return;
+        }
+
+        $model::query()->when($ignoreId, fn ($query) => $query->whereKeyNot($ignoreId))->update(['is_default' => false]);
+    }
+
+    private static function guardDefaultDelete(Model $record, string $label): void
+    {
+        if ($record->is_default) {
+            throw ValidationException::withMessages([
+                'record' => 'Choose another '.$label.' as the default before deleting this one.',
+            ]);
+        }
+    }
+
+    private static function rememberCurrency(string $code): void
+    {
+        DB::table('settings')->updateOrInsert(
+            ['key' => 'currency'],
+            ['value' => json_encode($code), 'updated_at' => now(), 'created_at' => now()],
+        );
+    }
+
+    /**
+     * @param  class-string<Model>  $model
+     * @param  array<string, callable>  $references
+     * @return array<string, mixed>
+     */
+    private static function party(string $model, string $permission, string $table, array $references): array
+    {
+        return [
+            'model' => $model,
+            'permission' => $permission,
+            'search' => ['name', 'email', 'billing_address', 'billing_state', 'billing_city', 'shipping_address', 'shipping_state', 'shipping_city'],
+            'with' => [],
+            'filters' => [],
+            'references' => $references,
+            'rules' => function (Request $request, ?Model $record) use ($table) {
+                return [
+                    'name' => ['required', 'string', 'max:255'],
+                    'code' => ['nullable', 'string', 'max:255', Rule::unique($table, 'code')->ignore($record)],
+                    'contact_person' => ['nullable', 'string', 'max:255'],
+                    'email' => ['nullable', 'email', 'max:255'],
+                    'phone' => ['nullable', 'string', 'max:40'],
+                    'billing_address' => ['nullable', 'string'],
+                    'billing_state' => ['nullable', 'required_with:billing_city', 'string', 'max:255'],
+                    'billing_city' => ['nullable', 'string', 'max:255'],
+                    'shipping_address' => ['nullable', 'string'],
+                    'shipping_state' => ['nullable', 'required_with:shipping_city', 'string', 'max:255'],
+                    'shipping_city' => ['nullable', 'string', 'max:255'],
+                    'status' => ['required', Rule::in(['active', 'inactive'])],
+                ];
+            },
+            'prepare' => function (array $data, ?Model $record) use ($model): array {
+                return self::prepareParty($data, $record, $model);
+            },
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  class-string<Model>  $model
+     * @return array<string, mixed>
+     */
+    private static function prepareParty(array $data, ?Model $record, string $model): array
+    {
+        $code = trim((string) ($data['code'] ?? ''));
+        if ($code === '' && $record) {
+            $code = (string) $record->getAttribute('code');
+        }
+        if ($code === '') {
+            $prefix = $model === Customer::class ? 'CUS' : 'ECU';
+            $next = 1;
+            do {
+                $code = $prefix.'-'.str_pad((string) $next, 6, '0', STR_PAD_LEFT);
+                $next++;
+            } while ($model::query()->withoutGlobalScopes()->where('code', $code)->exists());
+        }
+        $data['code'] = $code;
+
+        return $data;
     }
 
     /**

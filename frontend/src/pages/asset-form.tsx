@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import QRCode from 'qrcode'
 import { PageActionBar } from '@/components/action-bar'
 import { DatePicker } from '@/components/date-picker'
+import { LookupCombo, QuickAddDialog, contractName } from '@/components/quick-add'
 import { Button, ButtonLink, ComboBox, DetailList, Field, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note, Textarea } from '@/components/ui'
 import { ApiError, api, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -19,6 +20,7 @@ type AssetDetail = {
   product_number: string | null
   product_name: string | null
   product_type_id: number
+  active_passive: string | null
   project_id: number | null
   location_id: number | null
   customer_id: number | null
@@ -68,9 +70,35 @@ type ProductOption = Option & {
 
 type ProjectOption = Option & { code: string | null; description: string | null }
 
-function useDropdown<T>(path: string | null): { options: T[]; loading: boolean } {
+const activePassiveOptions = [
+  { id: 'active', name: 'Active' },
+  { id: 'passive', name: 'Passive' },
+]
+
+function activePassiveLabel(value: string | null | undefined): string {
+  if (value === 'active') return 'Active'
+  if (value === 'passive') return 'Passive'
+  return '—'
+}
+
+function productChoiceName(product: {
+  name: string
+  product_number?: string | null
+  manufacturer?: Option | null
+  model?: Option | null
+}): string {
+  const model = product.model?.name && product.model.name !== product.name ? product.model.name : null
+  const parts = [product.manufacturer?.name, product.name, model, product.product_number].filter(Boolean)
+  return [...new Set(parts)].join(' · ')
+}
+
+function useDropdown<T extends { id: number }>(path: string | null): { options: T[]; loading: boolean; remember: (option: T) => void } {
   const [options, setOptions] = useState<T[]>([])
   const [loading, setLoading] = useState(false)
+
+  function remember(option: T) {
+    setOptions((current) => current.some((item) => item.id === option.id) ? current : [...current, option])
+  }
 
   useEffect(() => {
     if (!path) {
@@ -95,7 +123,7 @@ function useDropdown<T>(path: string | null): { options: T[]; loading: boolean }
     }
   }, [path])
 
-  return { options, loading }
+  return { options, loading, remember }
 }
 
 function withCurrent(options: Option[], selected: string, name?: string | null): Option[] {
@@ -117,6 +145,7 @@ export function AssetFormPage() {
   const [categoryId, setCategoryId] = useState('')
   const [subcategoryId, setSubcategoryId] = useState('')
   const [productTypeId, setProductTypeId] = useState('')
+  const [activePassive, setActivePassive] = useState('')
   const [projectId, setProjectId] = useState('')
   const [statusId, setStatusId] = useState('')
   const [locationId, setLocationId] = useState('')
@@ -136,13 +165,14 @@ export function AssetFormPage() {
   const [error, setError] = useState<unknown>(null)
   const [pending, setPending] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [addingContract, setAddingContract] = useState(false)
 
   const categories = useDropdown<Option>('/api/v1/categories?dropdown=1')
   const subcategories = useDropdown<Option>(categoryId ? `/api/v1/subcategories?dropdown=1&category_id=${categoryId}` : null)
   const products = useDropdown<ProductOption>(subcategoryId ? `/api/v1/product-types?dropdown=1&subcategory_id=${subcategoryId}` : null)
   const projects = useDropdown<ProjectOption>('/api/v1/projects?dropdown=1')
   const locations = useDropdown<Option>('/api/v1/locations?dropdown=1')
-  const customers = useDropdown<Option>('/api/v1/customers?dropdown=1')
+  const customers = useDropdown<Option>('/api/v1/end-customers?dropdown=1')
   const statuses = useDropdown<Option>('/api/v1/asset-statuses?dropdown=1')
   const assignees = useDropdown<Option>('/api/v1/assets/assignees')
 
@@ -180,6 +210,7 @@ export function AssetFormPage() {
     setCategoryId(asset.category?.id ? String(asset.category.id) : '')
     setSubcategoryId(asset.subcategory?.id ? String(asset.subcategory.id) : '')
     setProductTypeId(String(asset.product_type_id))
+    setActivePassive(asset.active_passive ?? '')
     setSerial(asset.serial_number ?? '')
     setIpAddress(asset.ip_address ?? '')
     setHostname(asset.hostname ?? '')
@@ -221,12 +252,10 @@ export function AssetFormPage() {
     : products.options
   ).map((item) => ({
     ...item,
-    name: item.model?.name ? `${item.name} · ${item.model.name}` : item.name,
+    name: productChoiceName(item),
   }))
   const selectedProduct = [...products.options, savedProduct].find((item) => item && String(item.id) === productTypeId) ?? null
   const productNumber = selectedProduct?.product_number ?? record?.product_number ?? ''
-  const productBrand = selectedProduct?.manufacturer?.name ?? record?.manufacturer?.name ?? ''
-  const productModel = selectedProduct?.model?.name ?? record?.model?.name ?? ''
   const selectedProject = projects.options.find((item) => String(item.id) === projectId)
 
   async function onSubmit(event: FormEvent) {
@@ -239,15 +268,21 @@ export function AssetFormPage() {
     if (!categoryId) local.category_id = 'Select a category.'
     if (!subcategoryId) local.subcategory_id = 'Select a subcategory.'
     if (!productTypeId) local.product_type_id = 'Select a product.'
-    if (!serial.trim()) local.serial_number = 'Enter the serial number for this unit.'
+    if (activePassive !== 'active' && activePassive !== 'passive') local.active_passive = 'Select Active or Passive.'
+    const needsIdentity = activePassive === 'active'
+    if (needsIdentity && !serial.trim()) local.serial_number = 'Enter the serial number for this unit.'
     if (!locationId) local.location_id = 'Select a location.'
     if (!statusId) local.asset_status_id = 'Select a status.'
     if (ipAddress.trim() && !/^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]+$/.test(ipAddress.trim())) {
       local.ip_address = 'Enter a valid IPv4 or IPv6 address.'
     }
-    if (macAddress.trim() && !/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$|^([0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{12}$/.test(macAddress.trim())) {
+    if (needsIdentity && !macAddress.trim()) {
+      local.mac_address = 'Enter the MAC address.'
+    } else if (macAddress.trim() && !/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$|^([0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{12}$/.test(macAddress.trim())) {
       local.mac_address = 'Enter a MAC address like AA:BB:CC:DD:EE:FF.'
     }
+    if (needsIdentity && !warrantyStart) local.warranty_start = 'Enter the warranty start date.'
+    if (needsIdentity && !warrantyEnd) local.warranty_end = 'Enter the warranty end date.'
     if (warrantyStart && warrantyEnd && warrantyEnd < warrantyStart) {
       local.warranty_end = 'Warranty end cannot be before the start date.'
     }
@@ -264,6 +299,7 @@ export function AssetFormPage() {
 
     const payload = {
       product_type_id: Number(productTypeId),
+      active_passive: activePassive,
       project_id: Number(projectId),
       asset_status_id: Number(statusId),
       location_id: Number(locationId),
@@ -320,8 +356,8 @@ export function AssetFormPage() {
 
   if (viewing) {
     return (
-      <div className="mx-auto w-full max-w-5xl">
-        <header className="mb-5">
+      <div className="mx-auto w-full max-w-6xl">
+        <header className="mb-3">
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{record?.asset_code ?? 'Asset'}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Saved unit. Use Edit to change it. The asset ID stays the same.</p>
         </header>
@@ -338,23 +374,15 @@ export function AssetFormPage() {
         {!record ? (
           <p className="text-sm text-muted">Loading this asset.</p>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3">
             <FormCard>
               <FormSection title="Project and classification">
                 <DetailList items={[
                   { label: 'Project', value: record.project?.name },
                   { label: 'Category', value: record.category?.name },
                   { label: 'Subcategory', value: record.subcategory?.name },
-                  { label: 'Product', value: record.product_name },
-                ]} />
-              </FormSection>
-            </FormCard>
-            <FormCard>
-              <FormSection title="Product details">
-                <DetailList items={[
-                  { label: 'Make', value: record.manufacturer?.name },
-                  { label: 'Model', value: record.model?.name },
-                  { label: 'Product number', value: record.product_number },
+                  { label: 'Product', value: productChoiceName({ name: record.product_name ?? '', product_number: record.product_number, manufacturer: record.manufacturer, model: record.model }) },
+                  { label: 'Active / Passive', value: activePassiveLabel(record.active_passive) },
                   { label: 'Serial number', value: record.serial_number },
                   { label: 'RMA', value: record.rma_replaced ? `Yes${record.rma_count ? ` · ${record.rma_count} change${record.rma_count === 1 ? '' : 's'}` : ''}` : 'No' },
                   { label: 'RMA date', value: formatDate(record.rma_date) },
@@ -419,8 +447,8 @@ export function AssetFormPage() {
 
   if (editing && !record) {
     return (
-      <div className="mx-auto w-full max-w-5xl">
-        <header className="mb-5">
+      <div className="mx-auto w-full max-w-6xl">
+        <header className="mb-3">
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Edit asset</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Loading this asset.</p>
         </header>
@@ -430,8 +458,8 @@ export function AssetFormPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
-      <header className="mb-5">
+    <div className="mx-auto w-full max-w-6xl">
+      <header className="mb-3">
         <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{editing ? 'Edit asset' : 'Add asset'}</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
           Fill in the details below. The asset ID and product number are assigned for you.
@@ -446,48 +474,49 @@ export function AssetFormPage() {
         onDelete={editing ? () => void remove() : undefined}
         onCancelDelete={() => setConfirmingDelete(false)}
       />
-      <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
+      <form className="space-y-3" onSubmit={(event) => void onSubmit(event)} noValidate>
           <FormAlert error={error} />
           <FormCard>
-            <FormSection id="classification" title="Project and classification" description="Choose the project, then the category, subcategory, and product. Brand and model come from that product.">
+            <FormSection id="classification" title="Project and classification" description="Choose the project, then the category, subcategory, product, and Active or Passive. Active units need a serial number.">
               <FormGrid>
-                <Field wide label="Project" htmlFor="project_id" required error={fieldError(error, 'project_id')} hint={selectedProject?.description || (selectedProject?.code ? `Code ${selectedProject.code}` : undefined)}>
-                  <ComboBox id="project_id" required value={projectId} options={projects.options} loading={projects.loading} disabled={!editable} placeholder="Select a project" onChange={setProjectId} />
+                <Field label="Project" htmlFor="project_id" required error={fieldError(error, 'project_id')} hint={selectedProject?.description || (selectedProject?.code ? `Code ${selectedProject.code}` : undefined)}>
+                  <LookupCombo id="project_id" catalog="projects" required value={projectId} options={projects.options} loading={projects.loading} disabled={!editable} placeholder="Select a project" onChange={setProjectId} onCreated={(created) => projects.remember({ id: created.id, name: created.name, code: created.code ?? null, description: created.description ?? null })} />
                 </Field>
                 <Field label="Category" htmlFor="category_id" required error={fieldError(error, 'category_id')}>
-                  <ComboBox id="category_id" required value={categoryId} options={withCurrent(categories.options, categoryId, record?.category?.name)} loading={categories.loading} disabled={!editable} placeholder="Select a category" onChange={chooseCategory} />
+                  <LookupCombo id="category_id" catalog="categories" required value={categoryId} options={withCurrent(categories.options, categoryId, record?.category?.name)} loading={categories.loading} disabled={!editable} placeholder="Select a category" onChange={chooseCategory} onCreated={(created) => categories.remember({ id: created.id, name: created.name })} />
                 </Field>
                 <Field label="Subcategory" htmlFor="subcategory_id" required error={fieldError(error, 'subcategory_id')}>
-                  <ComboBox id="subcategory_id" required value={subcategoryId} options={withCurrent(subcategories.options, subcategoryId, record?.subcategory?.name)} loading={subcategories.loading} disabled={!editable || !categoryId} placeholder={categoryId ? 'Select a subcategory' : 'Select a category first'} onChange={chooseSubcategory} />
+                  <LookupCombo id="subcategory_id" catalog="subcategories" required value={subcategoryId} options={withCurrent(subcategories.options, subcategoryId, record?.subcategory?.name)} loading={subcategories.loading} disabled={!editable || !categoryId} createDefaults={{ category_id: categoryId }} placeholder={categoryId ? 'Select a subcategory' : 'Select a category first'} onChange={chooseSubcategory} onCreated={(created) => subcategories.remember({ id: created.id, name: created.name })} />
                 </Field>
                 <Field label="Product" htmlFor="product_type_id" required error={fieldError(error, 'product_type_id')}>
-                  <ComboBox id="product_type_id" required value={productTypeId} options={productChoices} loading={products.loading} disabled={!editable || !subcategoryId} placeholder={subcategoryId ? 'Select a product' : 'Select a subcategory first'} onChange={chooseProduct} />
+                  <LookupCombo id="product_type_id" catalog="product-types" required value={productTypeId} options={productChoices} loading={products.loading} disabled={!editable || !subcategoryId} createDefaults={{ category_id: categoryId, subcategory_id: subcategoryId }} placeholder={subcategoryId ? 'Select a product' : 'Select a subcategory first'} onChange={chooseProduct} onCreated={(created) => {
+                    const product = {
+                      id: created.id,
+                      name: created.name,
+                      product_number: created.product_number ?? '',
+                      category_id: created.category_id ?? Number(categoryId),
+                      subcategory_id: created.subcategory_id ?? Number(subcategoryId),
+                      manufacturer_id: created.manufacturer_id ?? 0,
+                      model_id: created.model_id ?? 0,
+                      manufacturer: created.manufacturer,
+                      model: created.model,
+                    }
+                    products.remember(product)
+                    setSavedProduct(product)
+                  }} />
+                </Field>
+                <Field label="Active / Passive" htmlFor="active_passive" required error={fieldError(error, 'active_passive')}>
+                  <ComboBox id="active_passive" required allowClear={false} value={activePassive} options={activePassiveOptions} disabled={!editable} placeholder="Select Active or Passive" onChange={setActivePassive} />
+                </Field>
+                <Field label="Serial number" htmlFor="serial_number" required={activePassive === 'active'} error={fieldError(error, 'serial_number')}>
+                  <Input id="serial_number" required={activePassive === 'active'} value={serial} disabled={!editable} placeholder="Serial on this unit" onChange={(event) => setSerial(event.target.value)} />
                 </Field>
               </FormGrid>
             </FormSection>
           </FormCard>
 
           <FormCard>
-            <FormSection id="product" title="Product details" description="Brand, model, and product number come from the selected product.">
-              <FormGrid>
-                <Field label="Brand" htmlFor="manufacturer_name">
-                  <Input id="manufacturer_name" value={productBrand} readOnly placeholder="Filled from the product" />
-                </Field>
-                <Field label="Model" htmlFor="model_name">
-                  <Input id="model_name" value={productModel} readOnly placeholder="Filled from the product" />
-                </Field>
-                <Field label="Product number" htmlFor="product_number" hint="Shared by every unit of this product.">
-                  <Input id="product_number" value={productNumber} readOnly placeholder="Filled from the product" />
-                </Field>
-                <Field label="Serial number" htmlFor="serial_number" required error={fieldError(error, 'serial_number')}>
-                  <Input id="serial_number" required value={serial} disabled={!editable} placeholder="Serial on this unit" onChange={(event) => setSerial(event.target.value)} />
-                </Field>
-              </FormGrid>
-            </FormSection>
-          </FormCard>
-
-          <FormCard>
-            <FormSection id="network" title="Network information" description="Leave these blank for equipment that is not on the network. The same IP cannot be used again for the same project, device, and location.">
+            <FormSection id="network" title="Network information" description={activePassive === 'active' ? 'Active units need a MAC address. The same IP cannot be used again for the same project, device, and location.' : 'Leave these blank for equipment that is not on the network. The same IP cannot be used again for the same project, device, and location.'}>
               <FormGrid>
                 <Field label="IP address" htmlFor="ip_address" error={fieldError(error, 'ip_address')} hint="Unique for this project, product type, and location.">
                   <Input id="ip_address" value={ipAddress} disabled={!editable} placeholder="192.168.1.10 or 2001:db8::1" onChange={(event) => setIpAddress(event.target.value)} />
@@ -495,24 +524,29 @@ export function AssetFormPage() {
                 <Field label="Hostname" htmlFor="hostname" error={fieldError(error, 'hostname')}>
                   <Input id="hostname" value={hostname} disabled={!editable} placeholder="core-switch-1" onChange={(event) => setHostname(event.target.value)} />
                 </Field>
-                <Field label="MAC address" htmlFor="mac_address" error={fieldError(error, 'mac_address')}>
-                  <Input id="mac_address" value={macAddress} disabled={!editable} placeholder="AA:BB:CC:DD:EE:FF" onChange={(event) => setMacAddress(event.target.value)} />
+                <Field label="MAC address" htmlFor="mac_address" required={activePassive === 'active'} error={fieldError(error, 'mac_address')}>
+                  <Input id="mac_address" required={activePassive === 'active'} value={macAddress} disabled={!editable} placeholder="AA:BB:CC:DD:EE:FF" onChange={(event) => setMacAddress(event.target.value)} />
                 </Field>
               </FormGrid>
             </FormSection>
           </FormCard>
 
           <FormCard>
-            <FormSection id="placement" title="Location and assignment" description="Location comes from the location list. Type a contract number to link or add it for the selected customer.">
+            <FormSection id="placement" title="Location and assignment" description="Location comes from the location list. End customer comes from the End Customers list. Add a missing contract here if it is not in the list yet.">
               <FormGrid>
                 <Field label="Location" htmlFor="location_id" required error={fieldError(error, 'location_id')}>
-                  <ComboBox id="location_id" required value={locationId} options={withCurrent(locations.options, locationId, record?.location?.name)} loading={locations.loading} disabled={!editable} placeholder="Select a location" onChange={setLocationId} />
+                  <LookupCombo id="location_id" catalog="locations" required value={locationId} options={withCurrent(locations.options, locationId, record?.location?.name)} loading={locations.loading} disabled={!editable} placeholder="Select a location" onChange={setLocationId} onCreated={(created) => locations.remember({ id: created.id, name: created.name })} />
                 </Field>
                 <Field label="End customer" htmlFor="customer_id" error={fieldError(error, 'customer_id')}>
-                  <ComboBox id="customer_id" value={customerId} options={withCurrent(customers.options, customerId, record?.customer?.name)} loading={customers.loading} disabled={!editable} placeholder="None" onChange={setCustomerId} />
+                  <LookupCombo id="customer_id" catalog="end-customers" value={customerId} options={withCurrent(customers.options, customerId, record?.customer?.name)} loading={customers.loading} disabled={!editable} placeholder="None" onChange={setCustomerId} onCreated={(created) => customers.remember({ id: created.id, name: created.name })} />
                 </Field>
-                <Field label="Contract number" htmlFor="contract_number" error={fieldError(error, 'contract_number')} hint="Optional. New numbers are added for the selected customer.">
-                  <Input id="contract_number" value={contractNumber} disabled={!editable} placeholder="e.g. CNT-2026-001" onChange={(event) => setContractNumber(event.target.value)} />
+                <Field label="Contract number" htmlFor="contract_number" error={fieldError(error, 'contract_number')} hint="Optional. Add the contract here if it has not been entered yet.">
+                  <div className="flex gap-2">
+                    <Input id="contract_number" value={contractNumber} disabled={!editable} placeholder="e.g. CNT-2026-001" onChange={(event) => setContractNumber(event.target.value)} />
+                    {editable && can('contracts.create') && (
+                      <Button type="button" variant="secondary" onClick={() => setAddingContract(true)}>Add</Button>
+                    )}
+                  </div>
                 </Field>
                 <Field label="Assigned to" htmlFor="assigned_to" error={fieldError(error, 'assigned_to')}>
                   <ComboBox id="assigned_to" value={assigneeId} options={withCurrent(assignees.options, assigneeId, record?.assignee?.name)} loading={assignees.loading} disabled={!editable} placeholder="Unassigned" onChange={setAssigneeId} />
@@ -522,13 +556,13 @@ export function AssetFormPage() {
           </FormCard>
 
           <FormCard>
-            <FormSection id="warranty" title="Warranty and purchase" description="Warranty end cannot be before the start. Installation cannot be before the purchase date.">
+            <FormSection id="warranty" title="Warranty and purchase" description={activePassive === 'active' ? 'Active units need warranty start and end. Warranty end cannot be before the start. Installation cannot be before the purchase date.' : 'Warranty end cannot be before the start. Installation cannot be before the purchase date.'}>
               <FormGrid>
-                <Field label="Warranty start" htmlFor="warranty_start">
-                  <DatePicker id="warranty_start" value={warrantyStart} disabled={!editable} onChange={setWarrantyStart} />
+                <Field label="Warranty start" htmlFor="warranty_start" required={activePassive === 'active'} error={fieldError(error, 'warranty_start')}>
+                  <DatePicker id="warranty_start" required={activePassive === 'active'} value={warrantyStart} disabled={!editable} onChange={setWarrantyStart} />
                 </Field>
-                <Field label="Warranty end" htmlFor="warranty_end" error={fieldError(error, 'warranty_end')}>
-                  <DatePicker id="warranty_end" value={warrantyEnd} disabled={!editable} onChange={setWarrantyEnd} />
+                <Field label="Warranty end" htmlFor="warranty_end" required={activePassive === 'active'} error={fieldError(error, 'warranty_end')}>
+                  <DatePicker id="warranty_end" required={activePassive === 'active'} value={warrantyEnd} disabled={!editable} onChange={setWarrantyEnd} />
                 </Field>
                 <Field label="Purchase date" htmlFor="purchase_date">
                   <DatePicker id="purchase_date" value={purchaseDate} disabled={!editable} onChange={setPurchaseDate} />
@@ -573,6 +607,17 @@ export function AssetFormPage() {
             secondary={<Button className="w-full sm:w-auto" type="button" variant="secondary" onClick={() => navigate('/assets')}>Cancel</Button>}
           />
       </form>
+      {addingContract && (
+        <QuickAddDialog
+          catalog="contracts"
+          initialName={contractNumber}
+          onClose={() => setAddingContract(false)}
+          onCreated={(record) => {
+            setAddingContract(false)
+            setContractNumber(contractName(record))
+          }}
+        />
+      )}
     </div>
   )
 }

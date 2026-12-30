@@ -6,6 +6,7 @@ import { Eye } from 'lucide-react'
 import { ActionToolbar, IconActionLink } from '@/components/action-bar'
 import { DatePicker } from '@/components/date-picker'
 import { RecordList } from '@/components/record-list'
+import { LookupCombo } from '@/components/quick-add'
 import { Button, ButtonLink, ComboBox, Field, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note, Textarea } from '@/components/ui'
 import { api, apiUrl, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -44,9 +45,13 @@ type Page = {
   meta: { current_page: number; last_page: number; total: number }
 }
 
-function useDropdown(path: string | null): { options: Option[]; loading: boolean } {
+function useDropdown(path: string | null): { options: Option[]; loading: boolean; remember: (option: Option) => void } {
   const [options, setOptions] = useState<Option[]>([])
   const [loading, setLoading] = useState(false)
+
+  function remember(option: Option) {
+    setOptions((current) => current.some((item) => item.id === option.id) ? current : [...current, option])
+  }
 
   useEffect(() => {
     if (!path) {
@@ -71,7 +76,7 @@ function useDropdown(path: string | null): { options: Option[]; loading: boolean
     }
   }, [path])
 
-  return { options, loading }
+  return { options, loading, remember }
 }
 
 async function downloadCsv(path: string, filename: string) {
@@ -310,24 +315,24 @@ export function RmaFormPage() {
       <div className="mb-4">
         <ButtonLink to="/rma" variant="secondary" size="sm">Back to list</ButtonLink>
       </div>
-      <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
+      <form className="space-y-3" onSubmit={(event) => void onSubmit(event)} noValidate>
         <FormAlert error={error} />
         <FormCard>
           <FormSection title="Find the unit" description="Choose project, category, and subcategory. Search the serial list to narrow large inventories.">
             <FormGrid>
               <Field label="Project" htmlFor="project_id" required error={fieldError(error, 'project_id')}>
-                <ComboBox id="project_id" required value={projectId} options={projects.options} loading={projects.loading} placeholder="Select a project" onChange={(value) => { setProjectId(value); setAssetId('') }} />
+                <LookupCombo id="project_id" catalog="projects" required value={projectId} options={projects.options} loading={projects.loading} placeholder="Select a project" onChange={(value) => { setProjectId(value); setAssetId('') }} onCreated={(created) => projects.remember({ id: created.id, name: created.name })} />
               </Field>
               <Field label="Category" htmlFor="category_id" required error={fieldError(error, 'category_id')}>
-                <ComboBox id="category_id" required value={categoryId} options={categories.options} loading={categories.loading} placeholder="Select a category" onChange={(value) => { setCategoryId(value); setSubcategoryId(''); setProductTypeId(''); setAssetId('') }} />
+                <LookupCombo id="category_id" catalog="categories" required value={categoryId} options={categories.options} loading={categories.loading} placeholder="Select a category" onChange={(value) => { setCategoryId(value); setSubcategoryId(''); setProductTypeId(''); setAssetId('') }} onCreated={(created) => categories.remember({ id: created.id, name: created.name })} />
               </Field>
               <Field label="Subcategory" htmlFor="subcategory_id" required error={fieldError(error, 'subcategory_id')}>
-                <ComboBox id="subcategory_id" required value={subcategoryId} options={subcategories.options} loading={subcategories.loading} disabled={!categoryId} placeholder={categoryId ? 'Select a subcategory' : 'Select a category first'} onChange={(value) => { setSubcategoryId(value); setProductTypeId(''); setAssetId('') }} />
+                <LookupCombo id="subcategory_id" catalog="subcategories" required value={subcategoryId} options={subcategories.options} loading={subcategories.loading} disabled={!categoryId} createDefaults={{ category_id: categoryId }} placeholder={categoryId ? 'Select a subcategory' : 'Select a category first'} onChange={(value) => { setSubcategoryId(value); setProductTypeId(''); setAssetId('') }} onCreated={(created) => subcategories.remember({ id: created.id, name: created.name })} />
               </Field>
               <Field label="Product" htmlFor="product_type_id" hint="Optional. Narrows the serial list.">
-                <ComboBox id="product_type_id" value={productTypeId} options={products.options} loading={products.loading} disabled={!subcategoryId} placeholder={subcategoryId ? 'All products in subcategory' : 'Select a subcategory first'} onChange={(value) => { setProductTypeId(value); setAssetId('') }} />
+                <LookupCombo id="product_type_id" catalog="product-types" value={productTypeId} options={products.options} loading={products.loading} disabled={!subcategoryId} createDefaults={{ category_id: categoryId, subcategory_id: subcategoryId }} placeholder={subcategoryId ? 'All products in subcategory' : 'Select a subcategory first'} onChange={(value) => { setProductTypeId(value); setAssetId('') }} onCreated={(created) => products.remember({ id: created.id, name: created.name })} />
               </Field>
-              <Field wide label="Current serial number" htmlFor="asset_id" required error={fieldError(error, 'asset_id')} hint={serialsMeta?.has_more ? 'Showing the first matches. Keep typing in the serial search to narrow further.' : undefined}>
+              <Field label="Current serial number" htmlFor="asset_id" required error={fieldError(error, 'asset_id')} hint={serialsMeta?.has_more ? 'Showing the first matches. Keep typing in the serial search to narrow further.' : undefined}>
                 <ComboBox
                   id="asset_id"
                   required
@@ -344,7 +349,7 @@ export function RmaFormPage() {
               </Field>
             </FormGrid>
             {selectedSerial && (
-              <div className="mt-4">
+              <div className="mt-2">
                 <Note>
                   {selectedSerial.asset_code}
                   {selectedSerial.product_name ? ` · ${selectedSerial.product_name}` : ''}

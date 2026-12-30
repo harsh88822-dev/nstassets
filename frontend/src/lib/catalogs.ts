@@ -5,6 +5,7 @@ export type CatalogField = {
   required?: boolean
   readOnly?: boolean
   hideOnCreate?: boolean
+  defaultOn?: boolean
   options?: { value: string; label: string }[]
   source?: string
   filterBy?: { field: string; param: string }
@@ -35,6 +36,15 @@ export const LOCATION_PARENTS: Record<string, string | null> = {
 }
 
 const statusField: CatalogField = { name: 'status', label: 'Status', kind: 'status', required: true }
+
+const partyAddressFields: CatalogField[] = [
+  { name: 'billing_address', label: 'Billing address', kind: 'textarea' },
+  { name: 'billing_state', label: 'Billing state', kind: 'select', places: 'state', allowCustom: true },
+  { name: 'billing_city', label: 'Billing city', kind: 'select', places: 'city', allowCustom: true, filterBy: { field: 'billing_state', param: 'state' } },
+  { name: 'shipping_address', label: 'Shipping address', kind: 'textarea' },
+  { name: 'shipping_state', label: 'Shipping state', kind: 'select', places: 'state', allowCustom: true },
+  { name: 'shipping_city', label: 'Shipping city', kind: 'select', places: 'city', allowCustom: true, filterBy: { field: 'shipping_state', param: 'state' } },
+]
 
 export const catalogs: CatalogDefinition[] = [
   {
@@ -91,13 +101,12 @@ export const catalogs: CatalogDefinition[] = [
   },
   {
     key: 'manufacturers',
-    title: 'Manufacturers',
+    title: 'Brands',
     singular: 'manufacturer',
     permission: 'manufacturers',
     search: 'Search name',
     columns: [
       { key: 'name', label: 'Name' },
-      { key: 'website', label: 'Website' },
       { key: 'status', label: 'Status' },
     ],
     fields: [
@@ -166,22 +175,38 @@ export const catalogs: CatalogDefinition[] = [
     title: 'Customers',
     singular: 'customer',
     permission: 'customers',
-    search: 'Search name, code, or email',
+    search: 'Search name, email, billing, or shipping',
     columns: [
       { key: 'name', label: 'Name' },
-      { key: 'code', label: 'Code' },
       { key: 'email', label: 'Email' },
       { key: 'status', label: 'Status' },
     ],
     fields: [
       { name: 'name', label: 'Name', kind: 'text', required: true },
-      { name: 'code', label: 'Code', kind: 'text', required: true },
       { name: 'contact_person', label: 'Contact person', kind: 'text' },
       { name: 'email', label: 'Email', kind: 'email' },
       { name: 'phone', label: 'Phone', kind: 'text' },
-      { name: 'address', label: 'Address', kind: 'textarea' },
-      { name: 'city', label: 'City', kind: 'text' },
-      { name: 'country', label: 'Country', kind: 'text' },
+      ...partyAddressFields,
+      statusField,
+    ],
+  },
+  {
+    key: 'end-customers',
+    title: 'End Customers',
+    singular: 'end customer',
+    permission: 'end-customers',
+    search: 'Search name, email, billing, or shipping',
+    columns: [
+      { key: 'name', label: 'Name' },
+      { key: 'email', label: 'Email' },
+      { key: 'status', label: 'Status' },
+    ],
+    fields: [
+      { name: 'name', label: 'Name', kind: 'text', required: true },
+      { name: 'contact_person', label: 'Contact person', kind: 'text' },
+      { name: 'email', label: 'Email', kind: 'email' },
+      { name: 'phone', label: 'Phone', kind: 'text' },
+      ...partyAddressFields,
       statusField,
     ],
   },
@@ -215,16 +240,34 @@ export const catalogs: CatalogDefinition[] = [
     search: 'Search name',
     columns: [
       { key: 'name', label: 'Name' },
-      { key: 'slug', label: 'Slug' },
-      { key: 'sort_order', label: 'Order' },
       { key: 'is_active', label: 'Active' },
     ],
     fields: [
       { name: 'name', label: 'Name', kind: 'text', required: true },
-      { name: 'slug', label: 'Slug', kind: 'text', readOnly: true, hideOnCreate: true },
       { name: 'description', label: 'Description', kind: 'textarea' },
       { name: 'sort_order', label: 'Sort order', kind: 'number' },
       { name: 'is_active', label: 'Active', kind: 'boolean', required: true },
+    ],
+  },
+  {
+    key: 'currencies',
+    title: 'Currency',
+    singular: 'currency',
+    permission: 'settings',
+    search: 'Search code, name, or symbol',
+    columns: [
+      { key: 'code', label: 'Code' },
+      { key: 'name', label: 'Name' },
+      { key: 'symbol', label: 'Symbol' },
+      { key: 'is_default', label: 'Default' },
+      { key: 'status', label: 'Status' },
+    ],
+    fields: [
+      { name: 'code', label: 'Code', kind: 'text', required: true },
+      { name: 'name', label: 'Name', kind: 'text', required: true },
+      { name: 'symbol', label: 'Symbol', kind: 'text', required: true },
+      { name: 'is_default', label: 'Default', kind: 'boolean', required: true, defaultOn: false },
+      statusField,
     ],
   },
 ]

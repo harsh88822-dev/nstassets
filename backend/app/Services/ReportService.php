@@ -13,12 +13,20 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportService
 {
+    public function __construct(private readonly PoQuantityService $quantities) {}
+
     /**
      * @return list<array{key: string, title: string, description: string, kind: string}>
      */
     public function catalog(): array
     {
         return [
+            [
+                'key' => 'po-quantity',
+                'title' => 'PO quantity',
+                'description' => 'Customer PO quantity against vendor orders and receipts, including shortfall, extra receipts, and lines with no vendor order.',
+                'kind' => 'rows',
+            ],
             [
                 'key' => 'inventory',
                 'title' => 'Overall inventory',
@@ -75,8 +83,8 @@ class ReportService
             ],
             [
                 'key' => 'by-customer',
-                'title' => 'Customer-wise',
-                'description' => 'Every unit with full details, ordered by customer.',
+                'title' => 'End customer-wise',
+                'description' => 'Every unit with full details, ordered by end customer.',
                 'kind' => 'rows',
             ],
             [
@@ -119,6 +127,7 @@ class ReportService
         $view = ($filters['view'] ?? $defaultView) === 'units' ? 'units' : 'summary';
 
         $result = match ($type) {
+            'po-quantity' => $this->quantities->report($filters, $request, $actor, $forExport),
             'inventory' => $this->inventory($base, $request, $forExport),
             'product-stock' => $view === 'summary'
                 ? $this->productStock($base)
@@ -235,13 +244,13 @@ class ReportService
                 $request,
                 $forExport,
                 $view,
-                'customers',
+                'end_customers',
                 'assets.customer_id',
-                'customers.name',
-                'Customer',
+                'end_customers.name',
+                'End customer',
                 'customer_id',
-                ['customers' => ['customers.id', '=', 'assets.customer_id']],
-                ['customers.name', 'assets.asset_code'],
+                ['end_customers' => ['end_customers.id', '=', 'assets.customer_id']],
+                ['end_customers.name', 'assets.asset_code'],
             ),
             'warranty' => $this->warranty($base, $filters, $request, $forExport),
             'assignments' => $this->dimensionReport(
@@ -269,7 +278,7 @@ class ReportService
             'title' => $definition['title'],
             'description' => $definition['description'],
             'kind' => $definition['kind'],
-            'view' => in_array($type, ['inventory', 'register', 'warranty', 'exceptions'], true) ? null : $view,
+            'view' => in_array($type, ['po-quantity', 'inventory', 'register', 'warranty', 'exceptions'], true) ? null : $view,
             'filters' => $filters,
             'generated_at' => now()->toIso8601String(),
         ]];
@@ -326,7 +335,7 @@ class ReportService
         $validated = $request->validate([
             'project_id' => ['nullable', 'integer', 'exists:projects,id'],
             'location_id' => ['nullable', 'integer', 'exists:locations,id'],
-            'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
+            'customer_id' => ['nullable', 'integer', 'exists:end_customers,id'],
             'manufacturer_id' => ['nullable', 'integer', 'exists:manufacturers,id'],
             'category_id' => ['nullable', 'integer', 'exists:categories,id'],
             'subcategory_id' => ['nullable', 'integer', 'exists:subcategories,id'],
@@ -399,11 +408,8 @@ class ReportService
     {
         return array_merge($extra, [
             ['key' => 'asset_code', 'label' => 'Asset ID'],
-            ['key' => 'qr_reference', 'label' => 'QR reference'],
             ['key' => 'serial_number', 'label' => 'Serial number'],
             ['key' => 'original_serial_number', 'label' => 'Original serial'],
-            ['key' => 'rma_replaced', 'label' => 'RMA'],
-            ['key' => 'rma_count', 'label' => 'RMA count'],
             ['key' => 'rma_date', 'label' => 'RMA date'],
             ['key' => 'product', 'label' => 'Product'],
             ['key' => 'product_number', 'label' => 'Product number'],
@@ -412,9 +418,8 @@ class ReportService
             ['key' => 'brand', 'label' => 'Brand'],
             ['key' => 'model', 'label' => 'Model'],
             ['key' => 'project', 'label' => 'Project'],
-            ['key' => 'project_code', 'label' => 'Project code'],
             ['key' => 'location', 'label' => 'Location'],
-            ['key' => 'customer', 'label' => 'Customer'],
+            ['key' => 'customer', 'label' => 'End customer'],
             ['key' => 'contract', 'label' => 'Contract number'],
             ['key' => 'status', 'label' => 'Status'],
             ['key' => 'assignee', 'label' => 'Assigned to'],
@@ -422,23 +427,12 @@ class ReportService
             ['key' => 'warranty_end', 'label' => 'Warranty end'],
             ['key' => 'warranty_status', 'label' => 'Warranty status'],
             ['key' => 'purchase_date', 'label' => 'Purchase date'],
-            ['key' => 'purchase_cost', 'label' => 'Purchase cost'],
             ['key' => 'installation_date', 'label' => 'Installation date'],
-            ['key' => 'last_maintenance_date', 'label' => 'Last maintenance'],
             ['key' => 'ip_address', 'label' => 'IP address'],
             ['key' => 'mac_address', 'label' => 'MAC address'],
             ['key' => 'hostname', 'label' => 'Hostname'],
-            ['key' => 'network_type', 'label' => 'Network type'],
-            ['key' => 'rack_number', 'label' => 'Rack'],
-            ['key' => 'cabinet_number', 'label' => 'Cabinet'],
-            ['key' => 'port_number', 'label' => 'Port'],
-            ['key' => 'device_configuration', 'label' => 'Device configuration'],
             ['key' => 'description', 'label' => 'Description'],
             ['key' => 'remarks', 'label' => 'Remarks'],
-            ['key' => 'serial_duplicate_override', 'label' => 'Serial override'],
-            ['key' => 'serial_override_reason', 'label' => 'Serial override reason'],
-            ['key' => 'created_at', 'label' => 'Created at'],
-            ['key' => 'updated_at', 'label' => 'Updated at'],
         ]);
     }
 
@@ -797,7 +791,7 @@ class ReportService
                 $issues[] = 'Missing purchase date';
             }
             if ($asset->customer_id === null) {
-                $issues[] = 'Missing customer';
+                $issues[] = 'Missing end customer';
             }
             if ($asset->serial_duplicate_override) {
                 $issues[] = 'Serial override'.($asset->serial_override_reason ? ': '.$asset->serial_override_reason : '');

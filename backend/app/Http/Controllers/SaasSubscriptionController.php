@@ -98,7 +98,7 @@ class SaasSubscriptionController extends Controller
             'project_id' => ['required', 'integer', 'exists:projects,id'],
             'category_id' => ['required', 'integer', 'exists:categories,id'],
             'location_id' => ['required', 'integer', 'exists:locations,id'],
-            'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
+            'customer_id' => ['nullable', 'integer', 'exists:end_customers,id'],
             'contract_number' => ['nullable', 'string', 'max:255'],
             'license_start_date' => ['nullable', 'date'],
             'license_end_date' => array_values(array_filter([
@@ -113,13 +113,14 @@ class SaasSubscriptionController extends Controller
                 $request->filled('purchase_date') ? 'after_or_equal:purchase_date' : null,
             ])),
         ], [
+            ...\App\Support\ValidationCopy::messages(),
             'product_type_id.required' => 'Select a product.',
             'project_id.required' => 'Select a project.',
             'category_id.required' => 'Select a category.',
             'location_id.required' => 'Select a location.',
             'license_end_date.after_or_equal' => 'License end cannot be before the license start.',
             'installation_date.after_or_equal' => 'Installation cannot be before the purchase date.',
-        ]);
+        ], \App\Support\ValidationCopy::attributes());
     }
 
     private function find(Request $request, int $id): SaasSubscription

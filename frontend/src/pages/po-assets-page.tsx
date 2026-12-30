@@ -1,0 +1,590 @@
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, Navigate } from 'react-router-dom'
+import { toast } from 'sonner'
+import { DatePicker } from '@/components/date-picker'
+import { Button, ComboBox, Field, FormAlert, FormCard, FormGrid, Input, Note } from '@/components/ui'
+import { ApiError, api, apiUrl, ensureCsrf, fieldError, reportFormError } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
+import { formatDateTime } from '@/lib/utils'
+
+type Option = { id: number; name: string }
+
+type PoOption = {
+  id: number
+  name: string
+  po_number: string
+  purchase_order_number: string | null
+  unit_count: number
+  saved_count: number
+}
+
+type EntryRow = {
+  customer_po_item_id: number
+  unit_index: number
+  category: string | null
+  subcategory: string | null
+  product: string
+  product_type_id: number
+  active_passive: string | null
+  location_id: number | null
+  serial_number: string | null
+  mac_address: string | null
+  warranty_start: string | null
+  warranty_end: string | null
+  asset_id: number | null
+  asset_code: string | null
+  saved: boolean
+}
+
+type Sheet = {
+  id: number
+  po_number: string
+  purchase_order_number: string | null
+  project: Option | null
+  end_customer: Option | null
+  draft_saved_at: string | null
+  rows: EntryRow[]
+}
+
+type DraftRow = {
+  customer_po_item_id: number
+  unit_index: number
+  active_passive: string
+  location_id: string
+  serial_number: string
+  mac_address: string
+  warranty_start: string
+  warranty_end: string
+  saved: boolean
+}
+
+type UploadResult = {
+  filled: number
+  skipped_saved: number
+  errors: { row: number; message: string }[]
+}
+
+const PAGE_SIZE = 50
+
+function pageForErrors(errors: Record<string, string>, rows: DraftRow[]): number | null {
+  const key = Object.keys(errors)[0]
+  const match = key?.match(/^rows\.(\d+)\.(\d+)\./)
+  if (!match) return null
+  const index = rows.findIndex((row) => row.customer_po_item_id === Number(match[1]) && row.unit_index === Number(match[2]))
+  if (index < 0) return null
+  return Math.floor(index / PAGE_SIZE) + 1
+}
+
+function rowKey(row: { customer_po_item_id: number; unit_index: number }): string {
+  return `${row.customer_po_item_id}.${row.unit_index}`
+}
+
+function toDraft(row: EntryRow): DraftRow {
+  return {
+    customer_po_item_id: row.customer_po_item_id,
+    unit_index: row.unit_index,
+    active_passive: row.active_passive ?? '',
+    location_id: row.location_id ? String(row.location_id) : '',
+    serial_number: row.serial_number ?? '',
+    mac_address: row.mac_address ?? '',
+    warranty_start: row.warranty_start ?? '',
+    warranty_end: row.warranty_end ?? '',
+    saved: row.saved,
+  }
+}
+
+function payloadRows(rows: DraftRow[]) {
+  return rows.filter((row) => !row.saved).map((row) => ({
+    customer_po_item_id: row.customer_po_item_id,
+    unit_index: row.unit_index,
+    active_passive: row.active_passive || null,
+    location_id: row.location_id ? Number(row.location_id) : null,
+    serial_number: row.serial_number.trim() || null,
+    mac_address: row.mac_address.trim() || null,
+    warranty_start: row.warranty_start || null,
+    warranty_end: row.warranty_end || null,
+  }))
+}
+
+export function PoAssetsPage() {
+  const { can } = useAuth()
+  const projects = useDropdown<Option>('/api/v1/projects?dropdown=1')
+  const locations = useDropdown<Option>('/api/v1/locations?dropdown=1')
+  const [projectId, setProjectId] = useState('')
+  const [poId, setPoId] = useState('')
+  const [orders, setOrders] = useState<PoOption[]>([])
+  const [ordersLoading, setOrdersLoading] = useState(false)
+  const [sheet, setSheet] = useState<Sheet | null>(null)
+  const [rows, setRows] = useState<DraftRow[]>([])
+  const [locationId, setLocationId] = useState('')
+  const [error, setError] = useState<unknown>(null)
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null)
+  const [savingDraft, setSavingDraft] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [uploadResult, setUploadResult] = useState<UploadResult | null>(null)
+  const [page, setPage] = useState(1)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const dirty = useRef(false)
+  const rowsRef = useRef(rows)
+  const poRef = useRef(poId)
+  rowsRef.current = rows
+  poRef.current = poId
+
+  useEffect(() => {
+    if (!projectId) {
+      setOrders([])
+      setPoId('')
+      setSheet(null)
+      setRows([])
+      return
+    }
+    let active = true
+    setOrdersLoading(true)
+    api<{ data: PoOption[] }>(`/api/v1/po-assets?project_id=${projectId}`)
+      .then((response) => {
+        if (!active) return
+        setOrders(response.data)
+        setPoId((current) => response.data.some((order) => String(order.id) === current) ? current : '')
+      })
+      .catch(() => {
+        if (active) toast.error('Purchase orders for this project could not be loaded.')
+      })
+      .finally(() => {
+        if (active) setOrdersLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [projectId])
+
+  useEffect(() => {
+    if (!poId) {
+      setSheet(null)
+      setRows([])
+      setDraftSavedAt(null)
+      setPage(1)
+      dirty.current = false
+      return
+    }
+    let active = true
+    api<{ data: Sheet }>(`/api/v1/po-assets/${poId}`)
+      .then((response) => {
+        if (!active) return
+        setSheet(response.data)
+        setRows(response.data.rows.map(toDraft))
+        setDraftSavedAt(response.data.draft_saved_at)
+        setError(null)
+        setUploadResult(null)
+        setPage(1)
+        dirty.current = false
+      })
+      .catch(() => {
+        if (active) toast.error('This purchase order could not be loaded.')
+      })
+    return () => {
+      active = false
+    }
+  }, [poId])
+
+  async function saveDraft(showToast = false): Promise<boolean> {
+    const currentPo = poRef.current
+    if (!currentPo || !dirty.current) return true
+    setSavingDraft(true)
+    try {
+      await ensureCsrf()
+      const response = await api<{ data: { draft_saved_at: string | null } }>(`/api/v1/po-assets/${currentPo}/draft`, {
+        method: 'PUT',
+        body: JSON.stringify({ rows: payloadRows(rowsRef.current) }),
+      })
+      dirty.current = false
+      setDraftSavedAt(response.data.draft_saved_at)
+      if (showToast) toast.success('Draft saved.')
+      return true
+    } catch {
+      toast.error('Draft could not be saved.')
+      return false
+    } finally {
+      setSavingDraft(false)
+    }
+  }
+
+  async function changeProject(value: string) {
+    if (!(await saveDraft())) return
+    setProjectId(value)
+    setPoId('')
+  }
+
+  async function changePo(value: string) {
+    if (value === poId) return
+    if (!(await saveDraft())) return
+    setPoId(value)
+  }
+
+  useEffect(() => {
+    if (!poId) return
+    const timer = window.setTimeout(() => {
+      void saveDraft()
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [poId, rows])
+
+  useEffect(() => {
+    function flush() {
+      if (document.visibilityState === 'hidden') void saveDraft()
+    }
+    function leave() {
+      void saveDraft()
+    }
+    document.addEventListener('visibilitychange', flush)
+    window.addEventListener('pagehide', leave)
+    const interval = window.setInterval(() => {
+      void saveDraft()
+    }, 120000)
+    return () => {
+      document.removeEventListener('visibilitychange', flush)
+      window.removeEventListener('pagehide', leave)
+      window.clearInterval(interval)
+    }
+  }, [poId])
+
+  const poOptions = useMemo(() => orders.map((order) => ({
+    id: order.id,
+    name: `${order.name}${order.saved_count ? ` · ${order.saved_count}/${order.unit_count} saved` : ` · ${order.unit_count} ${order.unit_count === 1 ? 'unit' : 'units'}`}`,
+  })), [orders])
+
+  if (!can('assets.create')) return <Navigate to="/" replace />
+
+  function updateRow(key: string, patch: Partial<DraftRow>) {
+    dirty.current = true
+    setRows((current) => current.map((row) => rowKey(row) === key ? { ...row, ...patch } : row))
+  }
+
+  function applyLocation(value: string) {
+    setLocationId(value)
+    if (!value) return
+    dirty.current = true
+    setRows((current) => current.map((row) => row.saved || row.location_id ? row : { ...row, location_id: value }))
+  }
+
+  async function downloadExcel() {
+    if (!poId) return
+    if (!(await saveDraft())) return
+    setDownloading(true)
+    try {
+      await ensureCsrf()
+      const response = await fetch(apiUrl(`/api/v1/po-assets/${poId}/excel`), {
+        credentials: 'include',
+        headers: { Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      })
+      if (!response.ok) throw new Error('Download failed')
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      const match = response.headers.get('Content-Disposition')?.match(/filename="?([^"]+)"?/)
+      anchor.href = url
+      anchor.download = match?.[1] || 'po-assets.xlsx'
+      anchor.click()
+      URL.revokeObjectURL(url)
+      toast.success('Excel sheet downloaded.')
+    } catch {
+      toast.error('Excel sheet could not be downloaded.')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  async function uploadExcel(file: File | null) {
+    if (!file || !poId) return
+    if (!(await saveDraft())) return
+    setUploading(true)
+    setError(null)
+    try {
+      await ensureCsrf()
+      const body = new FormData()
+      body.append('file', file)
+      const response = await api<{ data: UploadResult & { sheet: Sheet } }>(`/api/v1/po-assets/${poId}/excel`, { method: 'POST', body })
+      setSheet(response.data.sheet)
+      setRows(response.data.sheet.rows.map(toDraft))
+      setDraftSavedAt(response.data.sheet.draft_saved_at)
+      setPage(1)
+      setUploadResult({
+        filled: response.data.filled,
+        skipped_saved: response.data.skipped_saved,
+        errors: response.data.errors,
+      })
+      dirty.current = false
+      if (response.data.filled > 0) {
+        toast.success(`${response.data.filled} unit${response.data.filled === 1 ? '' : 's'} filled from the Excel sheet.`)
+      } else {
+        toast.error('No units were filled. Check the row errors.')
+      }
+    } catch (caught) {
+      if (caught instanceof ApiError) {
+        const first = Object.values(caught.errors)[0]?.[0]
+        toast.error(first ?? caught.message)
+      } else {
+        toast.error('Excel sheet could not be uploaded.')
+      }
+    } finally {
+      setUploading(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  async function saveAssets() {
+    if (!poId) return
+    setPending(true)
+    setError(null)
+    try {
+      await ensureCsrf()
+      const response = await api<{ data: { created: number; errors: Record<string, string>; sheet: Sheet } }>(`/api/v1/po-assets/${poId}`, {
+        method: 'POST',
+        body: JSON.stringify({ rows: payloadRows(rows) }),
+      })
+      setSheet(response.data.sheet)
+      setRows(response.data.sheet.rows.map(toDraft))
+      setDraftSavedAt(response.data.sheet.draft_saved_at)
+      dirty.current = false
+      const errorPage = pageForErrors(response.data.errors ?? {}, response.data.sheet.rows.map(toDraft))
+      if (errorPage) setPage(errorPage)
+      if (response.data.created > 0) {
+        toast.success(`${response.data.created} asset${response.data.created === 1 ? '' : 's'} saved.`)
+      } else {
+        toast.message('No complete rows were ready to save. The draft is kept.')
+      }
+      if (Object.keys(response.data.errors ?? {}).length) {
+        setError(new ApiError(422, 'Some rows still need details.', Object.fromEntries(
+          Object.entries(response.data.errors).map(([key, message]) => [key, [message]]),
+        )))
+      }
+    } catch (caught) {
+      setError(caught)
+      reportFormError(caught, 'Assets could not be saved.')
+      void saveDraft()
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const savedCount = rows.filter((row) => row.saved).length
+  const sources = useMemo(() => {
+    const map = new Map<string, EntryRow>()
+    sheet?.rows.forEach((row) => map.set(rowKey(row), row))
+    return map
+  }, [sheet])
+  const unitsByItem = useMemo(() => {
+    const counts = new Map<number, number>()
+    rows.forEach((row) => counts.set(row.customer_po_item_id, (counts.get(row.customer_po_item_id) ?? 0) + 1))
+    return counts
+  }, [rows])
+  const lastPage = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+  const currentPage = Math.min(page, lastPage)
+  const pageStart = (currentPage - 1) * PAGE_SIZE
+  const pageRows = rows.slice(pageStart, pageStart + PAGE_SIZE)
+
+  useEffect(() => {
+    if (page > lastPage) setPage(lastPage)
+  }, [page, lastPage])
+
+  return (
+    <div className="mx-auto w-full max-w-7xl">
+      <header className="mb-3">
+        <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">PO Assets</h1>
+        <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
+          Select a project and PO number. Each unit on the PO is listed with category, subcategory, and product filled in. Enter serial number, MAC address, and warranty dates, or download the Excel sheet, fill those columns, and upload it. Work is saved as a draft if you stop or leave.
+        </p>
+      </header>
+
+      <FormCard>
+        <FormGrid>
+          <Field label="Project" htmlFor="project_id" required>
+            <ComboBox id="project_id" required value={projectId} options={projects.options} loading={projects.loading} placeholder="Select a project" onChange={(value) => void changeProject(value)} />
+          </Field>
+          <Field label="PO number" htmlFor="po_id" required>
+            <ComboBox id="po_id" required value={poId} options={poOptions} loading={ordersLoading} disabled={!projectId} placeholder={projectId ? 'Select a PO number' : 'Select a project first'} onChange={(value) => void changePo(value)} />
+          </Field>
+          <Field label="Location" htmlFor="location_id" hint="Fills empty rows. Each row can still use a different location.">
+            <ComboBox id="location_id" value={locationId} options={locations.options} loading={locations.loading} disabled={!poId} placeholder="Select a location" onChange={applyLocation} />
+          </Field>
+        </FormGrid>
+      </FormCard>
+
+      {sheet && (
+        <div className="mt-3 space-y-3">
+          <div className="flex flex-col gap-1 text-sm text-muted sm:flex-row sm:items-center sm:justify-between">
+            <p>
+              {sheet.purchase_order_number || sheet.po_number}
+              {sheet.end_customer ? ` · ${sheet.end_customer.name}` : ''}
+              {` · ${savedCount} of ${rows.length} saved`}
+            </p>
+            <p>{savingDraft ? 'Saving draft…' : draftSavedAt ? `Draft saved ${formatDateTime(draftSavedAt)}` : 'Draft saves automatically.'}</p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+            <Button type="button" variant="secondary" disabled={downloading} onClick={() => void downloadExcel()}>
+              {downloading ? 'Downloading…' : 'Download Excel'}
+            </Button>
+            <Button type="button" variant="secondary" disabled={uploading} onClick={() => fileRef.current?.click()}>
+              {uploading ? 'Uploading…' : 'Upload Excel'}
+            </Button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              className="hidden"
+              onChange={(event) => void uploadExcel(event.target.files?.[0] ?? null)}
+            />
+          </div>
+          {uploadResult && (
+            <div className="space-y-2">
+              <Note>
+                Uploaded entries are on the pages below. Use Next to see later products. Filled {uploadResult.filled} unit{uploadResult.filled === 1 ? '' : 's'} from the Excel sheet.
+                {uploadResult.skipped_saved > 0 ? ` ${uploadResult.skipped_saved} saved unit${uploadResult.skipped_saved === 1 ? '' : 's'} left unchanged.` : ''}
+                {uploadResult.errors.length > 0 ? ` ${uploadResult.errors.length} row${uploadResult.errors.length === 1 ? '' : 's'} could not be filled.` : ''}
+              </Note>
+              {uploadResult.errors.length > 0 && (
+                <div className="overflow-hidden rounded-xl border border-line bg-card">
+                  <ul className="divide-y divide-line text-sm">
+                    {uploadResult.errors.slice(0, 50).map((item) => (
+                      <li key={`${item.row}-${item.message}`} className="px-3 py-2 text-danger">Row {item.row}: {item.message}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+          <FormAlert error={error} />
+          {rows.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-muted">
+                Showing {pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, rows.length)} of {rows.length}
+              </p>
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="secondary" size="sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+                <p className="text-sm text-muted">Page {currentPage} of {lastPage}</p>
+                <Button type="button" variant="secondary" size="sm" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>Next</Button>
+              </div>
+            </div>
+          )}
+          <div className="overflow-x-auto rounded-xl border border-line bg-card">
+            <table className="min-w-[980px] w-full text-left text-sm">
+              <thead className="bg-paper text-xs uppercase tracking-wide text-muted">
+                <tr>
+                  <th className="px-2 py-2 font-medium">Unit</th>
+                  <th className="px-2 py-2 font-medium">Category</th>
+                  <th className="px-2 py-2 font-medium">Subcategory</th>
+                  <th className="px-2 py-2 font-medium">Product</th>
+                  <th className="px-2 py-2 font-medium">Location</th>
+                  <th className="px-2 py-2 font-medium">Serial number</th>
+                  <th className="px-2 py-2 font-medium">MAC address</th>
+                  <th className="px-2 py-2 font-medium">Warranty start</th>
+                  <th className="px-2 py-2 font-medium">Warranty end</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pageRows.map((row, index) => {
+                  const source = sources.get(rowKey(row))
+                  const key = rowKey(row)
+                  const active = row.active_passive === 'active'
+                  const previous = index > 0 ? pageRows[index - 1] : null
+                  const showProduct = !previous || previous.customer_po_item_id !== row.customer_po_item_id
+                  return (
+                    <Fragment key={key}>
+                    {showProduct && (
+                      <tr className="border-t border-line bg-paper">
+                        <td className="px-2 py-2 text-sm font-medium text-ink" colSpan={9}>
+                          {source?.product ?? 'Product'} · {unitsByItem.get(row.customer_po_item_id) ?? 0} units
+                        </td>
+                      </tr>
+                    )}
+                    <tr className="border-t border-line align-top">
+                      <td className="px-2 py-2 text-muted">
+                        {row.unit_index}
+                        {row.saved && source?.asset_code ? (
+                          <Link className="mt-1 block text-ink underline" to={`/assets/${source.asset_id}?view=1`}>{source.asset_code}</Link>
+                        ) : null}
+                      </td>
+                      <td className="px-2 py-2">{source?.category ?? '—'}</td>
+                      <td className="px-2 py-2">{source?.subcategory ?? '—'}</td>
+                      <td className="px-2 py-2">{source?.product ?? '—'}</td>
+                      <td className="min-w-44 px-2 py-2">
+                        <ComboBox
+                          id={`location-${key}`}
+                          value={row.location_id}
+                          options={locations.options}
+                          disabled={row.saved}
+                          placeholder="Location"
+                          onChange={(value) => updateRow(key, { location_id: value })}
+                        />
+                        {fieldError(error, `rows.${key}.location_id`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.location_id`)}</p>}
+                      </td>
+                      <td className="min-w-36 px-2 py-2">
+                        <Input id={`serial-${key}`} value={row.serial_number} disabled={row.saved} required={active} placeholder="Serial" onChange={(event) => updateRow(key, { serial_number: event.target.value })} />
+                        {fieldError(error, `rows.${key}.serial_number`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.serial_number`)}</p>}
+                      </td>
+                      <td className="min-w-40 px-2 py-2">
+                        <Input id={`mac-${key}`} value={row.mac_address} disabled={row.saved} required={active} placeholder="AA:BB:CC:DD:EE:FF" onChange={(event) => updateRow(key, { mac_address: event.target.value })} />
+                        {fieldError(error, `rows.${key}.mac_address`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.mac_address`)}</p>}
+                      </td>
+                      <td className="min-w-40 px-2 py-2">
+                        <DatePicker id={`warranty-start-${key}`} value={row.warranty_start} disabled={row.saved} required={active} onChange={(value) => updateRow(key, { warranty_start: value })} />
+                        {fieldError(error, `rows.${key}.warranty_start`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.warranty_start`)}</p>}
+                      </td>
+                      <td className="min-w-40 px-2 py-2">
+                        <DatePicker id={`warranty-end-${key}`} value={row.warranty_end} disabled={row.saved} required={active} onChange={(value) => updateRow(key, { warranty_end: value })} />
+                        {fieldError(error, `rows.${key}.warranty_end`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.warranty_end`)}</p>}
+                      </td>
+                    </tr>
+                    </Fragment>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          {rows.length > PAGE_SIZE && (
+            <div className="flex items-center justify-between gap-2">
+              <Button type="button" variant="secondary" size="sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+              <p className="text-sm text-muted">Page {currentPage} of {lastPage}</p>
+              <Button type="button" variant="secondary" size="sm" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>Next</Button>
+            </div>
+          )}
+          <div className="flex justify-end">
+            <Button type="button" disabled={pending || rows.every((row) => row.saved)} onClick={() => void saveAssets()}>
+              {pending ? 'Saving…' : 'Save assets'}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function useDropdown<T extends { id: number }>(path: string | null): { options: T[]; loading: boolean } {
+  const [options, setOptions] = useState<T[]>([])
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (!path) {
+      setOptions([])
+      return
+    }
+    let active = true
+    setLoading(true)
+    api<{ data: T[] }>(path)
+      .then((response) => {
+        if (active) setOptions(response.data)
+      })
+      .catch(() => {
+        if (active) toast.error('A dropdown list could not be loaded.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [path])
+
+  return { options, loading }
+}

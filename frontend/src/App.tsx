@@ -11,6 +11,9 @@ import { MasterFormPage, MasterListPage } from '@/pages/master-page'
 import { ActivityPage } from '@/pages/activity-page'
 import { ReportDetailPage, ReportsPage } from '@/pages/reports-page'
 import { RmaFormPage, RmaPage } from '@/pages/rma-page'
+import { CustomerPoFormPage, CustomerPoPage } from '@/pages/customer-po-page'
+import { PoAssetsPage } from '@/pages/po-assets-page'
+import { VendorOrderFormPage, VendorOrdersPage } from '@/pages/vendor-orders-page'
 import { SaasFormPage, SaasPage } from '@/pages/saas-page'
 import { UserFormPage, UsersPage } from '@/pages/users-page'
 import type { ReactNode } from 'react'
@@ -53,6 +56,13 @@ export default function App() {
         <Route path="saas" element={<SaasPage />} />
         <Route path="saas/new" element={<SaasFormPage />} />
         <Route path="saas/:id" element={<SaasFormPage />} />
+        <Route path="customer-pos" element={<CustomerPoPage />} />
+        <Route path="customer-pos/new" element={<CustomerPoFormPage />} />
+        <Route path="customer-pos/:id" element={<CustomerPoFormPage />} />
+        <Route path="po-assets" element={<PoAssetsPage />} />
+        <Route path="vendor-orders" element={<VendorOrdersPage />} />
+        <Route path="vendor-orders/new" element={<VendorOrderFormPage />} />
+        <Route path="vendor-orders/:id" element={<VendorOrderFormPage />} />
         <Route path="rma" element={<RmaPage />} />
         <Route path="rma/new" element={<RmaFormPage />} />
         <Route path="models" element={<Navigate to="/product-types" replace />} />

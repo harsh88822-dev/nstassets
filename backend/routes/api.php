@@ -6,8 +6,12 @@ use App\Http\Controllers\AssetController;
 use App\Http\Controllers\AssetImportController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\CustomerPoController;
+use App\Http\Controllers\PoAssetEntryController;
+use App\Http\Controllers\VendorOrderController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\LocationPlaceController;
+use App\Http\Controllers\PreferenceController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RmaController;
 use App\Http\Controllers\SaasSubscriptionController;
@@ -35,6 +39,8 @@ Route::prefix('v1')->group(function () {
         Route::get('reports/{type}/export', [ReportController::class, 'export'])->middleware('permission:reports,export');
 
         Route::get('activity', [ActivityController::class, 'index'])->middleware('permission:activity,view');
+        Route::get('preferences', [PreferenceController::class, 'show']);
+        Route::get('currencies/{id}/history', [CatalogController::class, 'currencyHistory'])->whereNumber('id')->middleware('permission:settings,view');
 
         Route::get('rmas', [RmaController::class, 'index'])->middleware('permission:rma,view');
         Route::get('rmas/serials', [RmaController::class, 'serials'])->middleware('permission:rma,view');
@@ -66,7 +72,30 @@ Route::prefix('v1')->group(function () {
         Route::put('saas/{subscription}', [SaasSubscriptionController::class, 'update'])->whereNumber('subscription')->middleware('permission:saas,edit');
         Route::delete('saas/{subscription}', [SaasSubscriptionController::class, 'destroy'])->whereNumber('subscription')->middleware('permission:saas,delete');
 
-        Route::get('locations/places', [LocationPlaceController::class, 'index'])->middleware('permission:locations,view');
+        Route::get('po-assets', [PoAssetEntryController::class, 'orders'])->middleware('permission:assets,create');
+        Route::get('po-assets/{customerPo}', [PoAssetEntryController::class, 'show'])->whereNumber('customerPo')->middleware('permission:assets,create');
+        Route::get('po-assets/{customerPo}/excel', [PoAssetEntryController::class, 'excel'])->whereNumber('customerPo')->middleware('permission:assets,create');
+        Route::post('po-assets/{customerPo}/excel', [PoAssetEntryController::class, 'upload'])->whereNumber('customerPo')->middleware('permission:assets,create');
+        Route::put('po-assets/{customerPo}/draft', [PoAssetEntryController::class, 'draft'])->whereNumber('customerPo')->middleware('permission:assets,create');
+        Route::post('po-assets/{customerPo}', [PoAssetEntryController::class, 'store'])->whereNumber('customerPo')->middleware('permission:assets,create');
+
+        Route::get('customer-pos', [CustomerPoController::class, 'index'])->middleware('permission:customer-pos,view');
+        Route::get('customer-pos/import/template', [CustomerPoController::class, 'template'])->middleware('permission:customer-pos,create');
+        Route::post('customer-pos/import', [CustomerPoController::class, 'import'])->middleware('permission:customer-pos,create');
+        Route::post('customer-pos', [CustomerPoController::class, 'store'])->middleware('permission:customer-pos,create');
+        Route::get('customer-pos/{customerPo}', [CustomerPoController::class, 'show'])->whereNumber('customerPo')->middleware('permission:customer-pos,view');
+        Route::put('customer-pos/{customerPo}', [CustomerPoController::class, 'update'])->whereNumber('customerPo')->middleware('permission:customer-pos,edit');
+        Route::delete('customer-pos/{customerPo}', [CustomerPoController::class, 'destroy'])->whereNumber('customerPo')->middleware('permission:customer-pos,delete');
+
+        Route::get('vendor-orders', [VendorOrderController::class, 'index'])->middleware('permission:vendor-orders,view');
+        Route::get('vendor-orders/customer-pos', [VendorOrderController::class, 'customerPos'])->middleware('permission:vendor-orders,view');
+        Route::get('vendor-orders/customer-pos/{customerPo}', [VendorOrderController::class, 'customerPo'])->whereNumber('customerPo')->middleware('permission:vendor-orders,view');
+        Route::post('vendor-orders', [VendorOrderController::class, 'store'])->middleware('permission:vendor-orders,create');
+        Route::get('vendor-orders/{vendorOrder}', [VendorOrderController::class, 'show'])->whereNumber('vendorOrder')->middleware('permission:vendor-orders,view');
+        Route::put('vendor-orders/{vendorOrder}', [VendorOrderController::class, 'update'])->whereNumber('vendorOrder')->middleware('permission:vendor-orders,edit');
+        Route::delete('vendor-orders/{vendorOrder}', [VendorOrderController::class, 'destroy'])->whereNumber('vendorOrder')->middleware('permission:vendor-orders,delete');
+
+        Route::get('locations/places', [LocationPlaceController::class, 'index']);
 
         foreach (array_keys(CatalogRegistry::all()) as $catalog) {
             $permission = CatalogRegistry::get($catalog)['permission'];

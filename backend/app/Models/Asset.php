@@ -16,7 +16,11 @@ class Asset extends Model
         'asset_code',
         'qr_reference',
         'product_type_id',
+        'active_passive',
         'project_id',
+        'customer_po_id',
+        'customer_po_item_id',
+        'po_unit_index',
         'category_id',
         'subcategory_id',
         'manufacturer_id',
@@ -111,7 +115,7 @@ class Asset extends Model
 
     public function customer(): BelongsTo
     {
-        return $this->belongsTo(Customer::class);
+        return $this->belongsTo(EndCustomer::class);
     }
 
     public function contract(): BelongsTo

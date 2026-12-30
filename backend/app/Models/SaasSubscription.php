@@ -61,7 +61,7 @@ class SaasSubscription extends Model
 
     public function customer(): BelongsTo
     {
-        return $this->belongsTo(Customer::class);
+        return $this->belongsTo(EndCustomer::class);
     }
 
     public function contract(): BelongsTo

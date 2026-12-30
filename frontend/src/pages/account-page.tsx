@@ -81,14 +81,16 @@ export function AccountPage() {
         <form onSubmit={(event) => void saveProfile(event)} noValidate>
           <FormCard>
             <FormSection title="Profile" description="This name is shown in the header and on records you update.">
-              <div className="space-y-4">
+              <div className="space-y-3">
                 <FormAlert error={profileError} />
-                <Field label="Name" htmlFor="name" required error={fieldError(profileError, 'name')}>
-                  <Input id="name" value={name} onChange={(event) => setName(event.target.value)} required />
-                </Field>
-                <Field label="Phone" htmlFor="phone" error={fieldError(profileError, 'phone')}>
-                  <Input id="phone" value={phone} onChange={(event) => setPhone(event.target.value)} />
-                </Field>
+                <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2.5 sm:grid-cols-2">
+                  <Field label="Name" htmlFor="name" required error={fieldError(profileError, 'name')}>
+                    <Input id="name" value={name} onChange={(event) => setName(event.target.value)} required />
+                  </Field>
+                  <Field label="Phone" htmlFor="phone" error={fieldError(profileError, 'phone')}>
+                    <Input id="phone" value={phone} onChange={(event) => setPhone(event.target.value)} />
+                  </Field>
+                </div>
                 <Button className="w-full sm:w-auto" type="submit" disabled={profilePending}>
                   {profilePending ? 'Saving…' : 'Save profile'}
                 </Button>
@@ -99,17 +101,19 @@ export function AccountPage() {
         <form onSubmit={(event) => void savePassword(event)} noValidate>
           <FormCard>
             <FormSection title="Password" description="Use your current password to set a new one.">
-              <div className="space-y-4">
+              <div className="space-y-3">
                 <FormAlert error={passwordError} />
-                <Field label="Current password" htmlFor="current" required error={fieldError(passwordError, 'current_password')}>
-                  <Input id="current" type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} required />
-                </Field>
-                <Field label="New password" htmlFor="password" required error={fieldError(passwordError, 'password')}>
-                  <Input id="password" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
-                </Field>
-                <Field label="Confirm password" htmlFor="confirmation" required error={fieldError(passwordError, 'password_confirmation')}>
-                  <Input id="confirmation" type="password" autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required />
-                </Field>
+                <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2.5 sm:grid-cols-2">
+                  <Field label="Current password" htmlFor="current" required error={fieldError(passwordError, 'current_password')}>
+                    <Input id="current" type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} required />
+                  </Field>
+                  <Field label="New password" htmlFor="password" required error={fieldError(passwordError, 'password')}>
+                    <Input id="password" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+                  </Field>
+                  <Field label="Confirm password" htmlFor="confirmation" required error={fieldError(passwordError, 'password_confirmation')}>
+                    <Input id="confirmation" type="password" autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required />
+                  </Field>
+                </div>
                 <Button className="w-full sm:w-auto" type="submit" disabled={passwordPending}>
                   {passwordPending ? 'Saving…' : 'Change password'}
                 </Button>

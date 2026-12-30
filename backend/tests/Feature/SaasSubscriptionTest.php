@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\Category;
+use App\Models\Contract;
 use App\Models\Customer;
+use App\Models\EndCustomer;
 use App\Models\IdentifierSequence;
 use App\Models\Location;
 use App\Models\Manufacturer;
@@ -38,6 +40,8 @@ class SaasSubscriptionTest extends TestCase
         $project = Project::query()->create(['name' => 'Cloud site', 'code' => 'CLD', 'status' => 'active']);
         $location = Location::query()->create(['type' => 'site', 'name' => 'Head office', 'status' => 'active']);
         $customer = Customer::query()->create(['name' => 'Acme', 'code' => 'ACME', 'status' => 'active']);
+        $endCustomer = EndCustomer::query()->create(['name' => 'Acme Site', 'code' => 'ACME-SITE', 'status' => 'active']);
+        Contract::query()->create(['contract_number' => 'CNT-SAAS-1', 'customer_id' => $customer->id, 'status' => 'active']);
         $year = now()->year;
 
         $created = $this->postJson('/api/v1/saas', [
@@ -45,7 +49,7 @@ class SaasSubscriptionTest extends TestCase
             'project_id' => $project->id,
             'category_id' => $product->category_id,
             'location_id' => $location->id,
-            'customer_id' => $customer->id,
+            'customer_id' => $endCustomer->id,
             'contract_number' => 'CNT-SAAS-1',
             'license_start_date' => '2026-01-15',
             'license_end_date' => '2027-01-14',
@@ -68,7 +72,7 @@ class SaasSubscriptionTest extends TestCase
             'project_id' => $project->id,
             'category_id' => $product->category_id,
             'location_id' => $location->id,
-            'customer_id' => $customer->id,
+            'customer_id' => $endCustomer->id,
             'contract_number' => 'CNT-SAAS-1',
             'license_start_date' => '2026-02-01',
             'license_end_date' => '2027-01-31',
@@ -122,7 +126,7 @@ class SaasSubscriptionTest extends TestCase
             'category_id' => $product->category_id,
             'location_id' => $location->id,
             'contract_number' => 'CNT-NEW',
-        ])->assertUnprocessable()->assertJsonValidationErrors(['customer_id']);
+        ])->assertUnprocessable()->assertJsonValidationErrors(['contract_number']);
     }
 
     public function test_viewer_can_list_saas_but_cannot_create(): void

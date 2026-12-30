@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Button, ComboBox, Field, Input } from '@/components/ui'
+import { Button, ButtonLink, ComboBox, Field, Input } from '@/components/ui'
 import { api, apiUrl, ensureCsrf } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { formatDate, formatDateTime, looksLikeDateKey, looksLikeDateValue } from '@/lib/utils'
@@ -232,7 +232,7 @@ export function ReportDetailPage() {
 
   const projects = useDropdown('/api/v1/projects?dropdown=1')
   const locations = useDropdown('/api/v1/locations?dropdown=1')
-  const customers = useDropdown('/api/v1/customers?dropdown=1')
+  const customers = useDropdown('/api/v1/end-customers?dropdown=1')
   const manufacturers = useDropdown('/api/v1/manufacturers?dropdown=1')
   const categories = useDropdown('/api/v1/categories?dropdown=1')
   const subcategories = useDropdown(filters.category_id ? `/api/v1/subcategories?dropdown=1&category_id=${filters.category_id}` : '/api/v1/subcategories?dropdown=1')
@@ -240,6 +240,7 @@ export function ReportDetailPage() {
   const products = useDropdown('/api/v1/product-types?dropdown=1')
   const statuses = useDropdown('/api/v1/asset-statuses?dropdown=1')
 
+  const quantityReport = type === 'po-quantity'
   const supportsViewToggle = viewToggleReports.has(type)
   const activeView = applied.view || defaultViewFor(type)
   const showingUnits = !supportsViewToggle || activeView === 'units' || type === 'inventory' || type === 'register' || type === 'warranty' || type === 'exceptions'
@@ -362,12 +363,12 @@ export function ReportDetailPage() {
 
   return (
     <div className="mx-auto max-w-6xl">
+      <div className="mb-3">
+        <ButtonLink to="/reports" variant="secondary" size="sm">All reports</ButtonLink>
+      </div>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <button type="button" className="text-sm text-muted underline-offset-4 hover:underline" onClick={() => navigate('/reports')}>
-            All reports
-          </button>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{report?.meta.title ?? 'Report'}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{report?.meta.title ?? 'Report'}</h1>
           <p className="mt-1 text-sm text-muted">{report?.meta.description ?? 'Loading report…'}</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -394,21 +395,25 @@ export function ReportDetailPage() {
           <Field label="Project" htmlFor="project_id">
             <ComboBox id="project_id" value={filters.project_id} options={projects} placeholder="All projects" onChange={(value) => setFilters((current) => ({ ...current, project_id: value }))} />
           </Field>
-          <Field label="Location" htmlFor="location_id">
-            <ComboBox id="location_id" value={filters.location_id} options={locations} placeholder="All locations" onChange={(value) => setFilters((current) => ({ ...current, location_id: value }))} />
-          </Field>
-          <Field label="Customer" htmlFor="customer_id">
-            <ComboBox id="customer_id" value={filters.customer_id} options={customers} placeholder="All customers" onChange={(value) => setFilters((current) => ({ ...current, customer_id: value }))} />
-          </Field>
-          <Field label="Brand" htmlFor="manufacturer_id">
-            <ComboBox
-              id="manufacturer_id"
-              value={filters.manufacturer_id}
-              options={manufacturers}
-              placeholder="All brands"
-              onChange={(value) => setFilters((current) => ({ ...current, manufacturer_id: value, model_id: '' }))}
-            />
-          </Field>
+          {!quantityReport && (
+            <>
+              <Field label="Location" htmlFor="location_id">
+                <ComboBox id="location_id" value={filters.location_id} options={locations} placeholder="All locations" onChange={(value) => setFilters((current) => ({ ...current, location_id: value }))} />
+              </Field>
+              <Field label="End customer" htmlFor="customer_id">
+                <ComboBox id="customer_id" value={filters.customer_id} options={customers} placeholder="All end customers" onChange={(value) => setFilters((current) => ({ ...current, customer_id: value }))} />
+              </Field>
+              <Field label="Brand" htmlFor="manufacturer_id">
+                <ComboBox
+                  id="manufacturer_id"
+                  value={filters.manufacturer_id}
+                  options={manufacturers}
+                  placeholder="All brands"
+                  onChange={(value) => setFilters((current) => ({ ...current, manufacturer_id: value, model_id: '' }))}
+                />
+              </Field>
+            </>
+          )}
           <Field label="Category" htmlFor="category_id">
             <ComboBox
               id="category_id"
@@ -421,15 +426,19 @@ export function ReportDetailPage() {
           <Field label="Subcategory" htmlFor="subcategory_id">
             <ComboBox id="subcategory_id" value={filters.subcategory_id} options={subcategories} placeholder="All subcategories" onChange={(value) => setFilters((current) => ({ ...current, subcategory_id: value }))} />
           </Field>
-          <Field label="Model" htmlFor="model_id">
-            <ComboBox id="model_id" value={filters.model_id} options={models} placeholder="All models" onChange={(value) => setFilters((current) => ({ ...current, model_id: value }))} />
-          </Field>
+          {!quantityReport && (
+            <Field label="Model" htmlFor="model_id">
+              <ComboBox id="model_id" value={filters.model_id} options={models} placeholder="All models" onChange={(value) => setFilters((current) => ({ ...current, model_id: value }))} />
+            </Field>
+          )}
           <Field label="Product" htmlFor="product_type_id">
             <ComboBox id="product_type_id" value={filters.product_type_id} options={products} placeholder="All products" onChange={(value) => setFilters((current) => ({ ...current, product_type_id: value }))} />
           </Field>
-          <Field label="Status" htmlFor="asset_status_id">
-            <ComboBox id="asset_status_id" value={filters.asset_status_id} options={statuses} placeholder="All statuses" onChange={(value) => setFilters((current) => ({ ...current, asset_status_id: value }))} />
-          </Field>
+          {!quantityReport && (
+            <Field label="Status" htmlFor="asset_status_id">
+              <ComboBox id="asset_status_id" value={filters.asset_status_id} options={statuses} placeholder="All statuses" onChange={(value) => setFilters((current) => ({ ...current, asset_status_id: value }))} />
+            </Field>
+          )}
           {type === 'warranty' && (
             <>
               <Field label="Warranty" htmlFor="warranty">
@@ -461,7 +470,7 @@ export function ReportDetailPage() {
                 options={[
                   { id: 'missing_warranty', name: 'Missing warranty' },
                   { id: 'missing_purchase', name: 'Missing purchase date' },
-                  { id: 'missing_customer', name: 'Missing customer' },
+                  { id: 'missing_customer', name: 'Missing end customer' },
                   { id: 'serial_override', name: 'Serial override' },
                 ]}
                 onChange={(value) => setFilters((current) => ({ ...current, exception: value }))}

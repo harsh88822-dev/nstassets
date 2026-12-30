@@ -18,9 +18,12 @@ class Customer extends Model
         'contact_person',
         'email',
         'phone',
-        'address',
-        'city',
-        'country',
+        'billing_address',
+        'billing_state',
+        'billing_city',
+        'shipping_address',
+        'shipping_state',
+        'shipping_city',
         'status',
     ];
 
@@ -31,6 +34,6 @@ class Customer extends Model
 
     public function catalogFields(): array
     {
-        return ['name', 'code', 'contact_person', 'email', 'phone', 'address', 'city', 'country', 'status'];
+        return ['name', 'code', 'contact_person', 'email', 'phone', 'billing_address', 'billing_state', 'billing_city', 'shipping_address', 'shipping_state', 'shipping_city', 'status'];
     }
 }

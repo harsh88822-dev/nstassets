@@ -5,6 +5,11 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+export function formatMoney(value: number, symbol = '₹'): string {
+  const amount = value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return symbol ? `${symbol} ${amount}` : amount
+}
+
 /** Display dates as dd/mm/yyyy. Accepts Y-m-d or datetime strings from the API. */
 export function formatDate(value: string | null | undefined): string {
   if (value == null || value === '') return '—'
@@ -73,4 +78,50 @@ export function looksLikeDateValue(value: string | number | null | undefined): b
 
 export function looksLikeDateKey(key: string): boolean {
   return /(_date|_at|date)$/i.test(key) || key === 'when' || key === 'rma_date'
+}
+
+function isTabStop(element: HTMLElement): boolean {
+  if (element.tabIndex < 0) return false
+  if (element.closest('[data-tab-skip]')) return false
+  if (element.getAttribute('aria-hidden') === 'true') return false
+  if (element instanceof HTMLButtonElement || element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
+    if (element.disabled) return false
+  }
+  if (element instanceof HTMLInputElement && (element.type === 'hidden' || element.readOnly)) return false
+  if (element instanceof HTMLTextAreaElement && element.readOnly) return false
+  return element.getClientRects().length > 0
+}
+
+function tabScope(from: HTMLElement): ParentNode {
+  return from.closest('form') ?? from.closest('[role="dialog"]') ?? document.body
+}
+
+function tabStops(scope: ParentNode): HTMLElement[] {
+  return Array.from(scope.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea')).filter(isTabStop)
+}
+
+function tabAnchor(from: HTMLElement, items: HTMLElement[]): HTMLElement | null {
+  if (items.includes(from)) return from
+  if (from.id) {
+    const again = document.getElementById(from.id)
+    if (again && items.includes(again)) return again
+  }
+  const host = from.closest<HTMLElement>('button, input, select, textarea')
+  if (host && items.includes(host)) return host
+  return null
+}
+
+export function focusAdjacentControl(from: HTMLElement, backwards = false) {
+  const items = tabStops(tabScope(from))
+  const anchor = tabAnchor(from, items)
+  let index = anchor ? items.indexOf(anchor) : -1
+  if (index < 0) {
+    const following = items.findIndex((item) => Boolean(from.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING))
+    index = backwards ? (following <= 0 ? items.length : following) - 1 : following < 0 ? items.length : following - 1
+  }
+  const next = items[index + (backwards ? -1 : 1)]
+  if (!next) return
+  next.focus()
+  if (next instanceof HTMLInputElement && next.type !== 'checkbox' && next.type !== 'radio') next.select()
+  else if (next instanceof HTMLTextAreaElement) next.select()
 }

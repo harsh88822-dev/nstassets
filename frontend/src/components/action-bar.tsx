@@ -212,7 +212,7 @@ export function PageActionBar({
   const showActions = canView || canEdit || canDelete
 
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-2">
+    <div className="mb-3 flex flex-wrap items-center gap-2">
       <Link
         to={backTo}
         className="inline-flex h-9 items-center rounded-lg border border-line bg-card px-3 text-xs font-medium text-ink transition hover:bg-paper"

@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Catalog\CatalogRegistry;
 use App\Http\Resources\CatalogResource;
+use App\Models\Currency;
+use App\Models\CurrencyHistory;
 use App\Services\ActivityLogger;
 use App\Support\ReferenceGuard;
 use Illuminate\Database\Eloquent\Builder;
@@ -88,7 +90,17 @@ class CatalogController extends Controller
         });
 
         $record->load(array_values(array_unique([...$definition['with'], 'creator', 'updater'])));
-        $this->activity->log('created', $definition['permission'], $record->id, null, $record->catalogArray());
+        $created = $record->catalogArray();
+        $this->activity->log('created', $definition['permission'], $record->id, null, $created);
+
+        if ($record instanceof Currency) {
+            CurrencyHistory::query()->create([
+                'currency_id' => $record->id,
+                'changed_by' => $actorId,
+                'old_values' => null,
+                'new_values' => self::currencySnapshot($created),
+            ]);
+        }
 
         return (new CatalogResource($record))->response()->setStatusCode(201);
     }
@@ -115,9 +127,59 @@ class CatalogController extends Controller
         }
         $record->save();
         $record->load(array_values(array_unique([...$definition['with'], 'creator', 'updater'])));
-        $this->activity->log('updated', $definition['permission'], $record->id, $before, $record->catalogArray());
+        $after = $record->catalogArray();
+        $this->activity->log('updated', $definition['permission'], $record->id, $before, $after);
+
+        if ($record instanceof Currency) {
+            $oldSnapshot = self::currencySnapshot($before);
+            $newSnapshot = self::currencySnapshot($after);
+            if ($oldSnapshot !== $newSnapshot) {
+                CurrencyHistory::query()->create([
+                    'currency_id' => $record->id,
+                    'changed_by' => $request->user()?->id,
+                    'old_values' => $oldSnapshot,
+                    'new_values' => $newSnapshot,
+                ]);
+            }
+        }
 
         return new CatalogResource($record);
+    }
+
+    public function currencyHistory(int $id): JsonResponse
+    {
+        Currency::query()->findOrFail($id);
+
+        return response()->json([
+            'data' => CurrencyHistory::query()
+                ->with('changer')
+                ->where('currency_id', $id)
+                ->latest('id')
+                ->get()
+                ->map(fn (CurrencyHistory $row) => [
+                    'id' => $row->id,
+                    'old_values' => $row->old_values,
+                    'new_values' => $row->new_values,
+                    'changed_by' => $row->changer?->name,
+                    'changed_at' => $row->created_at?->toDateTimeString(),
+                ])
+                ->values(),
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $values
+     * @return array<string, mixed>
+     */
+    private static function currencySnapshot(array $values): array
+    {
+        return [
+            'code' => $values['code'] ?? null,
+            'name' => $values['name'] ?? null,
+            'symbol' => $values['symbol'] ?? null,
+            'is_default' => (bool) ($values['is_default'] ?? false),
+            'status' => $values['status'] ?? null,
+        ];
     }
 
     public function destroy(Request $request, int $id): JsonResponse
@@ -198,10 +260,16 @@ class CatalogController extends Controller
     private function validated(Request $request, array $definition, ?Model $record): array
     {
         $rules = $definition['rules']($request, $record);
+        $attributes = \App\Support\ValidationCopy::attributes();
+        $messages = \App\Support\ValidationCopy::messages();
+        if ((string) $request->route('catalog') === 'contracts') {
+            $attributes['customer_id'] = 'customer';
+            $messages['customer_id.required'] = 'Select a customer.';
+        }
         $data = $request->validate(
             $rules,
-            \App\Support\ValidationCopy::messages(),
-            \App\Support\ValidationCopy::attributes(),
+            $messages,
+            $attributes,
         );
 
         if (isset($definition['prepare'])) {

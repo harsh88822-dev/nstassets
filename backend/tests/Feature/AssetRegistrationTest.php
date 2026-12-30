@@ -7,6 +7,7 @@ use App\Models\AssetStatus;
 use App\Models\Category;
 use App\Models\Contract;
 use App\Models\Customer;
+use App\Models\EndCustomer;
 use App\Models\IdentifierSequence;
 use App\Models\Location;
 use App\Models\Manufacturer;
@@ -48,7 +49,11 @@ class AssetRegistrationTest extends TestCase
             'location_id' => $location->id,
             'project_id' => $project->id,
             'asset_status_id' => $status->id,
+            'active_passive' => 'active',
             'serial_number' => 'SN-1',
+            'mac_address' => 'aa:bb:cc:dd:ee:01',
+            'warranty_start' => '2026-01-01',
+            'warranty_end' => '2027-01-01',
             'quantity' => 1,
         ])->assertCreated()->json('data.0');
 
@@ -63,6 +68,7 @@ class AssetRegistrationTest extends TestCase
             'location_id' => $location->id,
             'project_id' => $project->id,
             'asset_status_id' => $status->id,
+            'active_passive' => 'passive',
             'quantity' => 2,
         ])->assertCreated()->assertJsonPath('data.1.asset_code', "AST-{$year}-000003");
 
@@ -73,7 +79,11 @@ class AssetRegistrationTest extends TestCase
             'location_id' => $location->id,
             'project_id' => $project->id,
             'asset_status_id' => $status->id,
+            'active_passive' => 'active',
             'serial_number' => 'SN-4',
+            'mac_address' => 'aa:bb:cc:dd:ee:04',
+            'warranty_start' => '2026-01-01',
+            'warranty_end' => '2027-01-01',
         ])->assertCreated()->json('data.0.asset_code');
 
         $this->assertSame("AST-{$year}-000004", $next);
@@ -124,6 +134,45 @@ class AssetRegistrationTest extends TestCase
             ->assertJsonValidationErrors(['serial_number']);
     }
 
+    public function test_active_units_require_serial_mac_and_warranty_dates(): void
+    {
+        $admin = $this->userWithRole('admin');
+        $this->signIn($admin);
+        $payload = $this->unitPayload();
+        unset($payload['mac_address'], $payload['warranty_start'], $payload['warranty_end']);
+
+        $this->postJson('/api/v1/assets', $payload)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['serial_number', 'mac_address', 'warranty_start', 'warranty_end']);
+
+        $this->postJson('/api/v1/assets', [
+            ...$payload,
+            'serial_number' => 'SN-ACTIVE-1',
+            'mac_address' => 'aa:bb:cc:dd:ee:a1',
+            'warranty_start' => '2026-01-01',
+            'warranty_end' => '2027-01-01',
+        ])->assertCreated()->assertJsonPath('data.0.active_passive', 'active');
+    }
+
+    public function test_passive_units_can_omit_serial_mac_and_warranty_dates(): void
+    {
+        $admin = $this->userWithRole('admin');
+        $this->signIn($admin);
+        $payload = $this->unitPayload();
+        unset($payload['mac_address'], $payload['warranty_start'], $payload['warranty_end']);
+
+        $created = $this->postJson('/api/v1/assets', [
+            ...$payload,
+            'active_passive' => 'passive',
+        ])->assertCreated()->json('data.0');
+
+        $this->assertSame('passive', $created['active_passive']);
+        $this->assertNull($created['serial_number']);
+        $this->assertNull($created['mac_address']);
+        $this->assertNull($created['warranty_start']);
+        $this->assertNull($created['warranty_end']);
+    }
+
     public function test_viewer_cannot_add_a_unit(): void
     {
         $viewer = $this->userWithRole('viewer');
@@ -164,6 +213,7 @@ class AssetRegistrationTest extends TestCase
             'location_id' => $uae->id,
             'project_id' => $project->id,
             'asset_status_id' => $status->id,
+            'active_passive' => 'passive',
             'serial_number' => 'SN-UAE',
         ])->assertUnprocessable()->assertJsonValidationErrors(['location_id']);
 
@@ -172,6 +222,7 @@ class AssetRegistrationTest extends TestCase
             'location_id' => $india->id,
             'project_id' => $project->id,
             'asset_status_id' => $status->id,
+            'active_passive' => 'passive',
             'serial_number' => 'SN-INDIA',
         ])->assertCreated();
         $this->getJson('/api/v1/assets')->assertOk()->assertJsonCount(1, 'data');
@@ -257,14 +308,20 @@ class AssetRegistrationTest extends TestCase
         ])->assertCreated();
     }
 
-    public function test_contract_number_is_typed_and_created_for_the_customer(): void
+    public function test_contract_number_links_an_existing_contract(): void
     {
         $this->signIn($this->userWithRole('admin'));
         $customer = Customer::query()->create(['name' => 'Acme '.uniqid(), 'code' => 'C'.random_int(1000, 9999), 'status' => 'active']);
+        $endCustomer = EndCustomer::query()->create(['name' => 'Site Acme '.uniqid(), 'code' => 'E'.random_int(1000, 9999), 'status' => 'active']);
+        Contract::query()->create([
+            'contract_number' => 'CNT-MANUAL-1',
+            'customer_id' => $customer->id,
+            'status' => 'active',
+        ]);
         $payload = [
             ...$this->unitPayload(),
             'serial_number' => 'SN-CNT-1',
-            'customer_id' => $customer->id,
+            'customer_id' => $endCustomer->id,
             'contract_number' => 'CNT-MANUAL-1',
         ];
 
@@ -273,29 +330,13 @@ class AssetRegistrationTest extends TestCase
             ->json('data.0');
 
         $this->assertSame('CNT-MANUAL-1', $created['contract']['name']);
-        $this->assertDatabaseHas('contracts', [
-            'contract_number' => 'CNT-MANUAL-1',
-            'customer_id' => $customer->id,
-        ]);
+        $this->assertSame($endCustomer->id, $created['customer']['id']);
 
         $this->postJson('/api/v1/assets', [
             ...$this->unitPayload(),
             'serial_number' => 'SN-CNT-2',
+            'customer_id' => $endCustomer->id,
             'contract_number' => 'CNT-MANUAL-2',
-        ])->assertUnprocessable()->assertJsonValidationErrors(['customer_id']);
-
-        $other = Customer::query()->create(['name' => 'Other '.uniqid(), 'code' => 'C'.random_int(1000, 9999), 'status' => 'active']);
-        Contract::query()->create([
-            'contract_number' => 'CNT-TAKEN',
-            'customer_id' => $other->id,
-            'status' => 'active',
-        ]);
-
-        $this->postJson('/api/v1/assets', [
-            ...$this->unitPayload(),
-            'serial_number' => 'SN-CNT-3',
-            'customer_id' => $customer->id,
-            'contract_number' => 'CNT-TAKEN',
         ])->assertUnprocessable()->assertJsonValidationErrors(['contract_number']);
     }
 
@@ -309,9 +350,13 @@ class AssetRegistrationTest extends TestCase
 
         return [
             'product_type_id' => $product->id,
+            'active_passive' => 'active',
             'location_id' => $location->id,
             'project_id' => $this->project()->id,
             'asset_status_id' => AssetStatus::query()->where('slug', 'in_stock')->value('id'),
+            'mac_address' => 'aa:bb:cc:dd:ee:ff',
+            'warranty_start' => '2026-01-01',
+            'warranty_end' => '2027-01-01',
         ];
     }
 

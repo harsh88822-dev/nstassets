@@ -126,13 +126,13 @@ export function RecordList<T extends { id: number }>({
         </div>
       )}
 
-      <SearchField className="mt-5" value={query} onChange={onQueryChange} placeholder={searchPlaceholder} />
+      <SearchField className="mt-3" value={query} onChange={onQueryChange} placeholder={searchPlaceholder} />
 
-      <ul className="mt-4 space-y-3 md:hidden">
+      <ul className="mt-3 space-y-2 md:hidden">
         {loading && <li className="rounded-xl border border-line bg-card px-4 py-8 text-center text-sm text-muted">Loading…</li>}
         {!loading && rows.length === 0 && <li className="rounded-xl border border-line bg-card px-4 py-8 text-center text-sm text-muted">{empty}</li>}
         {rows.map((row) => (
-          <li key={row.id} className={cn('rounded-xl border border-line bg-card p-4', rowClassName?.(row))}>
+          <li key={row.id} className={cn('rounded-xl border border-line bg-card p-3', rowClassName?.(row))}>
             {lead && <p className="text-base font-semibold text-ink">{lead.value(row)}</p>}
             <dl className="mt-3 space-y-2">
               {rest.map((column) => (
@@ -147,12 +147,12 @@ export function RecordList<T extends { id: number }>({
         ))}
       </ul>
 
-      <div className="mt-4 hidden overflow-x-auto rounded-xl border border-line bg-card md:block">
+      <div className="mt-3 hidden overflow-x-auto rounded-xl border border-line bg-card md:block">
         <table className="w-full min-w-[52rem] text-left text-sm text-ink">
           <thead className="border-b border-line bg-paper text-muted">
             <tr>
               {columns.map((column) => (
-                <th key={column.key} className="px-4 py-3 font-medium whitespace-nowrap">
+                <th key={column.key} className="px-3 py-2 font-medium whitespace-nowrap">
                   {column.label}
                 </th>
               ))}
@@ -181,7 +181,7 @@ export function RecordList<T extends { id: number }>({
               return (
                 <tr key={row.id} className={cn('border-b border-line/70 last:border-0', highlight)}>
                   {columns.map((column) => (
-                    <td key={column.key} className="px-4 py-3 align-middle whitespace-nowrap">
+                    <td key={column.key} className="px-3 py-2 align-middle whitespace-nowrap">
                       {column.value(row)}
                     </td>
                   ))}

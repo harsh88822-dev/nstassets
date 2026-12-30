@@ -2,7 +2,7 @@ import { Eye } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { ActionToolbar, IconActionLink } from '@/components/action-bar'
-import { RecordList, StatusPill } from '@/components/record-list'
+import { RecordList } from '@/components/record-list'
 import { ButtonLink } from '@/components/ui'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -25,13 +25,6 @@ type ExpiryResponse = {
   data: ExpiryRow[]
   meta: { current_page: number; last_page: number; total: number }
   summary: { expired: number; expiring: number; days: number; focus: string }
-}
-
-function warrantyLabel(status: string): string {
-  if (status === 'expired') return 'Expired'
-  if (status === 'expiring') return 'Expiring'
-  if (status === 'active') return 'In warranty'
-  return 'No warranty'
 }
 
 function daysLabel(days: number | null): string {
@@ -156,7 +149,6 @@ export function ExpiryPage() {
             { key: 'location', label: 'Location', value: (row) => row.location ?? '—' },
             { key: 'warranty_end', label: 'Warranty end', value: (row) => formatDate(row.warranty_end) },
             { key: 'days', label: 'Days', value: (row) => daysLabel(row.days_remaining) },
-            { key: 'warranty', label: 'Warranty', value: (row) => <StatusPill value={warrantyLabel(row.warranty_status)} /> },
           ]}
           actions={(row) => (
             can('assets.view') ? (

@@ -1,7 +1,7 @@
 import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { cn, formatDateInput, parseDisplayDate, todayIsoDate } from '@/lib/utils'
+import { cn, focusAdjacentControl, formatDateInput, parseDisplayDate, todayIsoDate } from '@/lib/utils'
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -141,6 +141,15 @@ export function DatePicker({
       commitText(draft)
       setOpen(false)
     }
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      event.stopPropagation()
+      const from = event.currentTarget
+      const backwards = event.shiftKey
+      commitText(draft)
+      setOpen(false)
+      window.setTimeout(() => focusAdjacentControl(from, backwards), 0)
+    }
     if (event.key === 'ArrowDown' && !open) {
       event.preventDefault()
       setOpen(true)
@@ -161,7 +170,7 @@ export function DatePicker({
     'h-9 rounded-md border border-line bg-paper px-2 text-sm font-medium text-ink outline-none transition focus:border-ink focus:ring-2 focus:ring-ink/15'
 
   return (
-    <div ref={rootRef} className={cn('relative', className)}>
+    <div ref={rootRef} className={cn('relative w-full', className)}>
       <div
         data-date-picker=""
         className={cn(
@@ -230,11 +239,13 @@ export function DatePicker({
           id={listId}
           role="dialog"
           aria-label="Choose date"
+          data-tab-skip=""
           className="absolute z-40 mt-2 w-[20rem] rounded-xl border border-line bg-card p-3 shadow-lg"
         >
           <div className="mb-3 flex items-center gap-1.5">
             <button
               type="button"
+              tabIndex={-1}
               aria-label="Previous month"
               className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-paper hover:text-ink"
               onMouseDown={(event) => event.preventDefault()}
@@ -247,6 +258,7 @@ export function DatePicker({
             </label>
             <select
               id={`${listId}-month`}
+              tabIndex={-1}
               value={viewMonth}
               className={cn(selectClass, 'min-w-0 flex-[1.4]')}
               onMouseDown={(event) => event.stopPropagation()}
@@ -263,6 +275,7 @@ export function DatePicker({
             </label>
             <select
               id={`${listId}-year`}
+              tabIndex={-1}
               value={viewYear}
               className={cn(selectClass, 'min-w-0 flex-1')}
               onMouseDown={(event) => event.stopPropagation()}
@@ -276,6 +289,7 @@ export function DatePicker({
             </select>
             <button
               type="button"
+              tabIndex={-1}
               aria-label="Next month"
               className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted transition hover:bg-paper hover:text-ink"
               onMouseDown={(event) => event.preventDefault()}
@@ -301,6 +315,7 @@ export function DatePicker({
                 <button
                   key={cell.iso}
                   type="button"
+                  tabIndex={-1}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => selectIso(cell.iso)}
                   className={cn(
@@ -319,6 +334,7 @@ export function DatePicker({
           <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3">
             <button
               type="button"
+              tabIndex={-1}
               className="rounded-md px-2 py-1.5 text-xs font-medium text-muted transition hover:bg-paper hover:text-ink"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
@@ -331,6 +347,7 @@ export function DatePicker({
             </button>
             <button
               type="button"
+              tabIndex={-1}
               className="rounded-md px-2 py-1.5 text-xs font-medium text-ink transition hover:bg-paper"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => selectIso(today)}

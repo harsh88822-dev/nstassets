@@ -5,7 +5,8 @@ import { toast } from 'sonner'
 import { PageActionBar } from '@/components/action-bar'
 import { DatePicker } from '@/components/date-picker'
 import { RecordList, RowActions } from '@/components/record-list'
-import { Button, ButtonLink, ComboBox, DetailList, Field, FormActions, FormAlert, FormCard, FormGrid, FormSection, Input, Note } from '@/components/ui'
+import { LookupCombo, QuickAddDialog, contractName } from '@/components/quick-add'
+import { Button, ButtonLink, DetailList, Field, FormActions, FormAlert, FormCard, FormGrid, FormSection, Input, Note } from '@/components/ui'
 import { ApiError, api, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { formatDate, formatDateTime } from '@/lib/utils'
@@ -44,9 +45,13 @@ type Page = {
   meta: { current_page: number; last_page: number; total: number }
 }
 
-function useDropdown(path: string | null): { options: Option[]; loading: boolean } {
+function useDropdown(path: string | null): { options: Option[]; loading: boolean; remember: (option: Option) => void } {
   const [options, setOptions] = useState<Option[]>([])
   const [loading, setLoading] = useState(false)
+
+  function remember(option: Option) {
+    setOptions((current) => current.some((item) => item.id === option.id) ? current : [...current, option])
+  }
 
   useEffect(() => {
     if (!path) {
@@ -74,7 +79,7 @@ function useDropdown(path: string | null): { options: Option[]; loading: boolean
     }
   }, [path])
 
-  return { options, loading }
+  return { options, loading, remember }
 }
 
 function withCurrent(options: Option[], selected: string, name?: string | null): Option[] {
@@ -157,11 +162,7 @@ export function SaasPage() {
             { key: 'category', label: 'Category', value: (row) => row.category?.name ?? '—' },
             { key: 'location', label: 'Location', value: (row) => row.location?.name ?? '—' },
             { key: 'customer', label: 'End Customer', value: (row) => row.customer?.name ?? '—' },
-            { key: 'contract', label: 'Contract number', value: (row) => row.contract_number ?? '—' },
-            { key: 'license_start', label: 'License Start Date', value: (row) => formatDate(row.license_start_date) },
             { key: 'license_end', label: 'License End Date', value: (row) => formatDate(row.license_end_date) },
-            { key: 'purchase', label: 'Purchase date', value: (row) => formatDate(row.purchase_date) },
-            { key: 'installation', label: 'Installation date', value: (row) => formatDate(row.installation_date) },
           ]}
           actions={(row) => (
             <RowActions
@@ -200,12 +201,13 @@ export function SaasFormPage() {
   const [error, setError] = useState<unknown>(null)
   const [pending, setPending] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [addingContract, setAddingContract] = useState(false)
 
   const products = useDropdown(categoryId ? `/api/v1/product-types?dropdown=1&category_id=${categoryId}` : null)
   const projects = useDropdown('/api/v1/projects?dropdown=1')
   const categories = useDropdown('/api/v1/categories?dropdown=1')
   const locations = useDropdown('/api/v1/locations?dropdown=1')
-  const customers = useDropdown('/api/v1/customers?dropdown=1')
+  const customers = useDropdown('/api/v1/end-customers?dropdown=1')
 
   useEffect(() => {
     if (!id) return
@@ -308,8 +310,8 @@ export function SaasFormPage() {
 
   if (viewing) {
     return (
-      <div className="mx-auto w-full max-w-5xl">
-        <header className="mb-5">
+      <div className="mx-auto w-full max-w-6xl">
+        <header className="mb-3">
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{record?.subscription_id ?? 'SAAS'}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Saved subscription. Use Edit to change it. The subscription ID stays the same.</p>
         </header>
@@ -326,7 +328,7 @@ export function SaasFormPage() {
         {!record ? (
           <p className="text-sm text-muted">Loading this subscription.</p>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3">
             <FormCard>
               <FormSection title="Subscription">
                 <DetailList items={[
@@ -356,8 +358,8 @@ export function SaasFormPage() {
 
   if (editing && !record) {
     return (
-      <div className="mx-auto w-full max-w-5xl">
-        <header className="mb-5">
+      <div className="mx-auto w-full max-w-6xl">
+        <header className="mb-3">
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Edit SAAS</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Loading this subscription.</p>
         </header>
@@ -367,8 +369,8 @@ export function SaasFormPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
-      <header className="mb-5">
+    <div className="mx-auto w-full max-w-6xl">
+      <header className="mb-3">
         <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{editing ? 'Edit SAAS' : 'Add SAAS'}</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
           Fill in the details below. The subscription ID is assigned for you.
@@ -383,17 +385,18 @@ export function SaasFormPage() {
         onDelete={editing ? () => void remove() : undefined}
         onCancelDelete={() => setConfirmingDelete(false)}
       />
-      <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
+      <form className="space-y-3" onSubmit={(event) => void onSubmit(event)} noValidate>
         <FormAlert error={error} />
         <FormCard>
           <FormSection title="Subscription" description="Choose the project, category, product, and location. End customer, contract number, and dates are optional. License end cannot be before the license start. Installation cannot be before the purchase date.">
             <FormGrid>
               <Field label="Project" htmlFor="project_id" required error={fieldError(error, 'project_id')}>
-                <ComboBox id="project_id" required value={projectId} options={withCurrent(projects.options, projectId, record?.project?.name)} loading={projects.loading} disabled={!editable} placeholder="Select a project" onChange={setProjectId} />
+                <LookupCombo id="project_id" catalog="projects" required value={projectId} options={withCurrent(projects.options, projectId, record?.project?.name)} loading={projects.loading} disabled={!editable} placeholder="Select a project" onChange={setProjectId} onCreated={(created) => projects.remember({ id: created.id, name: created.name })} />
               </Field>
               <Field label="Category" htmlFor="category_id" required error={fieldError(error, 'category_id')}>
-                <ComboBox
+                <LookupCombo
                   id="category_id"
+                  catalog="categories"
                   required
                   value={categoryId}
                   options={withCurrent(categories.options, categoryId, record?.category?.name)}
@@ -404,28 +407,37 @@ export function SaasFormPage() {
                     setCategoryId(value)
                     setProductTypeId('')
                   }}
+                  onCreated={(created) => categories.remember({ id: created.id, name: created.name })}
                 />
               </Field>
               <Field label="Product" htmlFor="product_type_id" required error={fieldError(error, 'product_type_id')}>
-                <ComboBox
+                <LookupCombo
                   id="product_type_id"
+                  catalog="product-types"
                   required
                   value={productTypeId}
                   options={withCurrent(products.options, productTypeId, record?.product?.name)}
                   loading={products.loading}
                   disabled={!editable || !categoryId}
+                  createDefaults={{ category_id: categoryId }}
                   placeholder={categoryId ? 'Select a product' : 'Select a category first'}
                   onChange={setProductTypeId}
+                  onCreated={(created) => products.remember({ id: created.id, name: created.name })}
                 />
               </Field>
               <Field label="Location" htmlFor="location_id" required error={fieldError(error, 'location_id')}>
-                <ComboBox id="location_id" required value={locationId} options={withCurrent(locations.options, locationId, record?.location?.name)} loading={locations.loading} disabled={!editable} placeholder="Select a location" onChange={setLocationId} />
+                <LookupCombo id="location_id" catalog="locations" required value={locationId} options={withCurrent(locations.options, locationId, record?.location?.name)} loading={locations.loading} disabled={!editable} placeholder="Select a location" onChange={setLocationId} onCreated={(created) => locations.remember({ id: created.id, name: created.name })} />
               </Field>
               <Field label="End Customer" htmlFor="customer_id" error={fieldError(error, 'customer_id')}>
-                <ComboBox id="customer_id" value={customerId} options={withCurrent(customers.options, customerId, record?.customer?.name)} loading={customers.loading} disabled={!editable} placeholder="None" onChange={setCustomerId} />
+                <LookupCombo id="customer_id" catalog="end-customers" value={customerId} options={withCurrent(customers.options, customerId, record?.customer?.name)} loading={customers.loading} disabled={!editable} placeholder="None" onChange={setCustomerId} onCreated={(created) => customers.remember({ id: created.id, name: created.name })} />
               </Field>
-              <Field label="Contract number" htmlFor="contract_number" error={fieldError(error, 'contract_number')} hint="Optional. New numbers are added for the selected customer.">
-                <Input id="contract_number" value={contractNumber} disabled={!editable} placeholder="e.g. CNT-2026-001" onChange={(event) => setContractNumber(event.target.value)} />
+              <Field label="Contract number" htmlFor="contract_number" error={fieldError(error, 'contract_number')} hint="Optional. Add the contract here if it has not been entered yet.">
+                <div className="flex gap-2">
+                  <Input id="contract_number" value={contractNumber} disabled={!editable} placeholder="e.g. CNT-2026-001" onChange={(event) => setContractNumber(event.target.value)} />
+                  {editable && can('contracts.create') && (
+                    <Button type="button" variant="secondary" onClick={() => setAddingContract(true)}>Add</Button>
+                  )}
+                </div>
               </Field>
               <Field label="License Start Date" htmlFor="license_start_date" error={fieldError(error, 'license_start_date')}>
                 <DatePicker id="license_start_date" value={licenseStart} disabled={!editable} onChange={setLicenseStart} />
@@ -451,6 +463,17 @@ export function SaasFormPage() {
           secondary={<Button className="w-full sm:w-auto" type="button" variant="secondary" onClick={() => navigate('/saas')}>Cancel</Button>}
         />
       </form>
+      {addingContract && (
+        <QuickAddDialog
+          catalog="contracts"
+          initialName={contractNumber}
+          onClose={() => setAddingContract(false)}
+          onCreated={(record) => {
+            setAddingContract(false)
+            setContractNumber(contractName(record))
+          }}
+        />
+      )}
     </div>
   )
 }

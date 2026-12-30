@@ -118,6 +118,7 @@ class ReportsTest extends TestCase
             'location_id' => $location->id,
             'project_id' => $project->id,
             'asset_status_id' => $status->id,
+            'active_passive' => 'passive',
             'serial_number' => 'SN-'.uniqid(),
             'warranty_end' => $warrantyEnd,
         ])->assertCreated();

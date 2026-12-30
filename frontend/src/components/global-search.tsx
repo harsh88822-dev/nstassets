@@ -102,7 +102,7 @@ export function GlobalSearch({ className }: { className?: string }) {
           id={inputId}
           type="search"
           value={query}
-          placeholder="Search assets, products, projects, serials, customers…"
+          placeholder="Search assets, products, projects, serials, customers, end customers, customer POs…"
           className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-muted/80"
           autoComplete="off"
           onChange={(event) => {

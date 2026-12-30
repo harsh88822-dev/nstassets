@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Customer;
+use App\Models\EndCustomer;
 use App\Models\Location;
 use App\Support\IndiaCities;
 use App\Support\IndiaStates;
@@ -12,6 +14,11 @@ class LocationPlaceController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $user = $request->user();
+        if (! $user?->hasPermission('locations', 'view') && ! $user?->hasPermission('customers', 'view') && ! $user?->hasPermission('end-customers', 'view')) {
+            abort(403, 'You do not have permission to perform this action.');
+        }
+
         $data = $request->validate([
             'kind' => ['required', 'in:state,city'],
             'state' => ['required_if:kind,city', 'nullable', 'string', 'max:255'],
@@ -36,7 +43,11 @@ class LocationPlaceController extends Controller
             ->where('state', '!=', '')
             ->distinct()
             ->orderBy('state')
-            ->pluck('state');
+            ->pluck('state')
+            ->merge($this->partyValues(Customer::class, 'billing_state'))
+            ->merge($this->partyValues(Customer::class, 'shipping_state'))
+            ->merge($this->partyValues(EndCustomer::class, 'billing_state'))
+            ->merge($this->partyValues(EndCustomer::class, 'shipping_state'));
 
         $names = collect(IndiaStates::all());
 
@@ -66,7 +77,11 @@ class LocationPlaceController extends Controller
             ->where('city', '!=', '')
             ->distinct()
             ->orderBy('city')
-            ->pluck('city');
+            ->pluck('city')
+            ->merge($this->partyCities(Customer::class, 'billing_state', 'billing_city', $state))
+            ->merge($this->partyCities(Customer::class, 'shipping_state', 'shipping_city', $state))
+            ->merge($this->partyCities(EndCustomer::class, 'billing_state', 'billing_city', $state))
+            ->merge($this->partyCities(EndCustomer::class, 'shipping_state', 'shipping_city', $state));
 
         foreach ($used as $city) {
             $city = trim((string) $city);
@@ -80,5 +95,32 @@ class LocationPlaceController extends Controller
         }
 
         return $names->sort(SORT_NATURAL | SORT_FLAG_CASE)->values();
+    }
+
+    /**
+     * @param  class-string<Customer|EndCustomer>  $model
+     * @return \Illuminate\Support\Collection<int, string>
+     */
+    private function partyValues(string $model, string $column)
+    {
+        return $model::query()
+            ->whereNotNull($column)
+            ->where($column, '!=', '')
+            ->distinct()
+            ->pluck($column);
+    }
+
+    /**
+     * @param  class-string<Customer|EndCustomer>  $model
+     * @return \Illuminate\Support\Collection<int, string>
+     */
+    private function partyCities(string $model, string $stateColumn, string $cityColumn, string $state)
+    {
+        return $model::query()
+            ->where($stateColumn, $state)
+            ->whereNotNull($cityColumn)
+            ->where($cityColumn, '!=', '')
+            ->distinct()
+            ->pluck($cityColumn);
     }
 }

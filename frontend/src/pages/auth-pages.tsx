@@ -3,8 +3,9 @@ import type { FormEvent, ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Button, Field, FieldError, FormAlert, Input } from '@/components/ui'
-import { ApiError, api, ensureCsrf, fieldError, reportFormError } from '@/lib/api'
+import { ApiError, api, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { validEmail } from '@/lib/validate'
 
 function AuthCard({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -31,6 +32,17 @@ export function LoginPage() {
     event.preventDefault()
     setPending(true)
     setError(null)
+    const local: Record<string, string> = {}
+    if (!email.trim()) local.email = 'Enter your email address.'
+    else if (!validEmail(email)) local.email = 'Enter a valid email address.'
+    if (!password) local.password = 'Enter your password.'
+    if (Object.keys(local).length) {
+      const failed = validationError(local)
+      setError(failed)
+      reportFormError(failed)
+      setPending(false)
+      return
+    }
     try {
       await login(email, password)
       navigate('/')
@@ -44,7 +56,7 @@ export function LoginPage() {
 
   return (
     <AuthCard title="Sign in">
-      <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
+      <form className="space-y-3" onSubmit={(event) => void onSubmit(event)} noValidate>
         <FormAlert error={error} />
         <Field label="Email" htmlFor="email" required error={fieldError(error, 'email')}>
           <Input id="email" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required />
@@ -68,15 +80,28 @@ export function ForgotPasswordPage() {
   const [email, setEmail] = useState('')
   const [pending, setPending] = useState(false)
   const [sent, setSent] = useState(false)
+  const [error, setError] = useState<unknown>(null)
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
     setPending(true)
+    setError(null)
+    const local: Record<string, string> = {}
+    if (!email.trim()) local.email = 'Enter your email address.'
+    else if (!validEmail(email)) local.email = 'Enter a valid email address.'
+    if (Object.keys(local).length) {
+      const failed = validationError(local)
+      setError(failed)
+      reportFormError(failed)
+      setPending(false)
+      return
+    }
     try {
       await ensureCsrf()
-      await api('/api/v1/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) })
+      await api('/api/v1/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email: email.trim() }) })
       setSent(true)
     } catch (caught) {
+      setError(caught)
       reportFormError(caught, 'Could not send the reset email.')
     } finally {
       setPending(false)
@@ -88,8 +113,9 @@ export function ForgotPasswordPage() {
       {sent ? (
         <p className="text-sm leading-6 text-muted">If an account exists for that email, a reset link has been sent. Mail is written to the Laravel log in this environment.</p>
       ) : (
-        <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
-          <Field label="Email" htmlFor="email" required>
+        <form className="space-y-3" onSubmit={(event) => void onSubmit(event)} noValidate>
+          <FormAlert error={error} />
+          <Field label="Email" htmlFor="email" required error={fieldError(error, 'email')}>
             <Input id="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
           </Field>
           <Button className="w-full" type="submit" disabled={pending}>
@@ -116,6 +142,17 @@ export function ResetPasswordPage() {
     event.preventDefault()
     setPending(true)
     setError(null)
+    const local: Record<string, string> = {}
+    if (!password) local.password = 'Enter a new password.'
+    else if (password.length < 8) local.password = 'Use at least 8 characters for the password.'
+    if (password && password !== confirmation) local.password_confirmation = 'The password confirmation does not match.'
+    if (Object.keys(local).length) {
+      const failed = validationError(local)
+      setError(failed)
+      reportFormError(failed)
+      setPending(false)
+      return
+    }
     try {
       await ensureCsrf()
       await api('/api/v1/auth/reset-password', {
@@ -139,7 +176,7 @@ export function ResetPasswordPage() {
 
   return (
     <AuthCard title="Choose a new password">
-      <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
+      <form className="space-y-3" onSubmit={(event) => void onSubmit(event)} noValidate>
         <FormAlert error={error} />
         <Field label="New password" htmlFor="password" required error={fieldError(error, 'password') ?? fieldError(error, 'email')}>
           <Input id="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required />

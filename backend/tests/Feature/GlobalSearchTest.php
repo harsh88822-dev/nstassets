@@ -54,6 +54,7 @@ class GlobalSearchTest extends TestCase
             'project_id' => $project->id,
             'location_id' => $location->id,
             'asset_status_id' => $status->id,
+            'active_passive' => 'passive',
             'serial_number' => 'SN-SEARCH-99',
         ])->assertCreated();
 
