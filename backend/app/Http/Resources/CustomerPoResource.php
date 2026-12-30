@@ -68,8 +68,8 @@ class CustomerPoResource extends JsonResource
 
         $parts = array_filter([
             $product->manufacturer?->name,
+            $product->name,
             $product->equipmentModel?->name,
-            $product->product_number,
         ]);
 
         return [

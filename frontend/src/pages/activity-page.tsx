@@ -93,6 +93,7 @@ export function ActivityPage() {
               { id: 'locations', name: 'Locations' },
               { id: 'customers', name: 'Customers' },
               { id: 'end-customers', name: 'End Customers' },
+              { id: 'distributors', name: 'Distributors' },
               { id: 'contracts', name: 'Contracts' },
               { id: 'users', name: 'Users' },
               { id: 'auth', name: 'Auth' },

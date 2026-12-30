@@ -88,7 +88,7 @@ function productChoiceName(product: {
   model?: Option | null
 }): string {
   const model = product.model?.name && product.model.name !== product.name ? product.model.name : null
-  const parts = [product.manufacturer?.name, product.name, model, product.product_number].filter(Boolean)
+  const parts = [product.manufacturer?.name, product.name, model].filter(Boolean)
   return [...new Set(parts)].join(' · ')
 }
 
@@ -255,7 +255,6 @@ export function AssetFormPage() {
     name: productChoiceName(item),
   }))
   const selectedProduct = [...products.options, savedProduct].find((item) => item && String(item.id) === productTypeId) ?? null
-  const productNumber = selectedProduct?.product_number ?? record?.product_number ?? ''
   const selectedProject = projects.options.find((item) => String(item.id) === projectId)
 
   async function onSubmit(event: FormEvent) {
@@ -381,7 +380,7 @@ export function AssetFormPage() {
                   { label: 'Project', value: record.project?.name },
                   { label: 'Category', value: record.category?.name },
                   { label: 'Subcategory', value: record.subcategory?.name },
-                  { label: 'Product', value: productChoiceName({ name: record.product_name ?? '', product_number: record.product_number, manufacturer: record.manufacturer, model: record.model }) },
+                  { label: 'Product', value: productChoiceName({ name: record.product_name ?? '', manufacturer: record.manufacturer, model: record.model }) },
                   { label: 'Active / Passive', value: activePassiveLabel(record.active_passive) },
                   { label: 'Serial number', value: record.serial_number },
                   { label: 'RMA', value: record.rma_replaced ? `Yes${record.rma_count ? ` · ${record.rma_count} change${record.rma_count === 1 ? '' : 's'}` : ''}` : 'No' },
@@ -435,8 +434,8 @@ export function AssetFormPage() {
               </FormSection>
             </FormCard>
             <FormCard>
-              <FormSection title="QR code" description="The code opens this asset. The asset ID and product number stay on the label.">
-                <QrLabel assetCode={record.asset_code} productNumber={record.product_number ?? ''} />
+              <FormSection title="QR code" description="The code opens this asset. The asset ID stays on the label.">
+                <QrLabel assetCode={record.asset_code} />
               </FormSection>
             </FormCard>
           </div>
@@ -462,7 +461,7 @@ export function AssetFormPage() {
       <header className="mb-3">
         <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{editing ? 'Edit asset' : 'Add asset'}</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-          Fill in the details below. The asset ID and product number are assigned for you.
+          Fill in the details below. The asset ID is assigned when you save.
         </p>
       </header>
       <PageActionBar
@@ -595,8 +594,8 @@ export function AssetFormPage() {
 
           {record && (
             <FormCard>
-              <FormSection id="qr" title="QR code" description="Created after save. The code opens this asset. The asset ID and product number stay on the label.">
-                <QrLabel assetCode={record.asset_code} productNumber={productNumber} />
+              <FormSection id="qr" title="QR code" description="Created after save. The code opens this asset. The asset ID stays on the label.">
+                <QrLabel assetCode={record.asset_code} />
               </FormSection>
             </FormCard>
           )}
@@ -622,7 +621,7 @@ export function AssetFormPage() {
   )
 }
 
-function QrLabel({ assetCode, productNumber }: { assetCode: string; productNumber: string }) {
+function QrLabel({ assetCode }: { assetCode: string }) {
   const [image, setImage] = useState('')
   const url = `${window.location.origin}/assets/code/${encodeURIComponent(assetCode)}`
 
@@ -653,7 +652,7 @@ function QrLabel({ assetCode, productNumber }: { assetCode: string; productNumbe
       toast.error('Allow pop-ups to print the label.')
       return
     }
-    popup.document.write(`<!doctype html><title>${assetCode}</title><body style="font-family:sans-serif;text-align:center;padding:24px"><img src="${image}" alt="QR code" width="240" height="240"><p style="font-size:20px;font-weight:600">${assetCode}</p><p>${productNumber || ''}</p><script>window.onload=()=>window.print()</script></body>`)
+    popup.document.write(`<!doctype html><title>${assetCode}</title><body style="font-family:sans-serif;text-align:center;padding:24px"><img src="${image}" alt="QR code" width="240" height="240"><p style="font-size:20px;font-weight:600">${assetCode}</p><script>window.onload=()=>window.print()</script></body>`)
     popup.document.close()
   }
 
@@ -661,7 +660,7 @@ function QrLabel({ assetCode, productNumber }: { assetCode: string; productNumbe
     <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
       {image ? <img src={image} alt={`QR code for ${assetCode}`} className="h-40 w-40 rounded-lg border border-line bg-card" /> : <div className="h-40 w-40 animate-pulse rounded-lg bg-line" />}
       <div className="space-y-3">
-        <p className="text-sm text-ink"><span className="font-medium">{assetCode}</span>{productNumber ? <span className="text-muted"> · {productNumber}</span> : null}</p>
+        <p className="text-sm text-ink"><span className="font-medium">{assetCode}</span></p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Button type="button" variant="secondary" disabled={!image} onClick={download}>Download QR label</Button>
           <Button type="button" variant="secondary" disabled={!image} onClick={printLabel}>Print QR label</Button>

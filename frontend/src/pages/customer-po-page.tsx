@@ -174,8 +174,8 @@ function money(value: number): string {
 }
 
 function productChoiceName(product: ProductOption): string {
-  const parts = [product.manufacturer?.name, product.model?.name, product.product_number].filter(Boolean)
-  return parts.length ? parts.join(' · ') : product.name
+  const parts = [product.manufacturer?.name, product.name, product.model?.name].filter(Boolean)
+  return parts.length ? [...new Set(parts)].join(' · ') : product.name
 }
 
 const activePassiveOptions = [

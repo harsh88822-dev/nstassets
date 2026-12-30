@@ -251,7 +251,7 @@ export function PoAssetsPage() {
 
   const poOptions = useMemo(() => orders.map((order) => ({
     id: order.id,
-    name: `${order.name}${order.saved_count ? ` · ${order.saved_count}/${order.unit_count} saved` : ` · ${order.unit_count} ${order.unit_count === 1 ? 'unit' : 'units'}`}`,
+    name: order.name,
   })), [orders])
 
   if (!can('assets.create')) return <Navigate to="/" replace />

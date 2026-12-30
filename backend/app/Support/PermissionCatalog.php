@@ -25,6 +25,7 @@ class PermissionCatalog
         'locations',
         'customers',
         'end-customers',
+        'distributors',
         'contracts',
         'warranties',
         'maintenance',

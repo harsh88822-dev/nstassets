@@ -121,9 +121,8 @@ export const catalogs: CatalogDefinition[] = [
     title: 'Products',
     singular: 'product',
     permission: 'products',
-    search: 'Search name, model, product number, brand, or category',
+    search: 'Search name, model, brand, or category',
     columns: [
-      { key: 'product_number', label: 'Product number' },
       { key: 'name', label: 'Name' },
       { key: 'model.name', label: 'Model' },
       { key: 'manufacturer.name', label: 'Brand' },
@@ -132,7 +131,6 @@ export const catalogs: CatalogDefinition[] = [
       { key: 'status', label: 'Status' },
     ],
     fields: [
-      { name: 'product_number', label: 'Product number', kind: 'text', readOnly: true, hideOnCreate: true },
       { name: 'name', label: 'Name', kind: 'text', required: true },
       { name: 'category_id', label: 'Category', kind: 'select', required: true, source: 'categories' },
       {
@@ -207,6 +205,28 @@ export const catalogs: CatalogDefinition[] = [
       { name: 'email', label: 'Email', kind: 'email' },
       { name: 'phone', label: 'Phone', kind: 'text' },
       ...partyAddressFields,
+      statusField,
+    ],
+  },
+  {
+    key: 'distributors',
+    title: 'Distributors',
+    singular: 'distributor',
+    permission: 'distributors',
+    search: 'Search name, email, contact, phone, or billing',
+    columns: [
+      { key: 'name', label: 'Name' },
+      { key: 'email', label: 'Email' },
+      { key: 'status', label: 'Status' },
+    ],
+    fields: [
+      { name: 'name', label: 'Name', kind: 'text', required: true },
+      { name: 'contact_person', label: 'Contact person', kind: 'text', required: true },
+      { name: 'email', label: 'Email', kind: 'email', required: true },
+      { name: 'phone', label: 'Phone', kind: 'text', required: true },
+      { name: 'billing_address', label: 'Billing address', kind: 'textarea', required: true },
+      { name: 'billing_state', label: 'Billing state', kind: 'select', required: true, places: 'state', allowCustom: true },
+      { name: 'billing_city', label: 'Billing city', kind: 'select', required: true, places: 'city', allowCustom: true, filterBy: { field: 'billing_state', param: 'state' } },
       statusField,
     ],
   },

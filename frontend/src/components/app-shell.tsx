@@ -85,6 +85,7 @@ const groups: NavGroup[] = [
       { to: '/locations', label: 'Locations', permission: 'locations.view', icon: MapPin },
       { to: '/customers', label: 'Customers', permission: 'customers.view', icon: Building2 },
       { to: '/end-customers', label: 'End Customers', permission: 'end-customers.view', icon: Contact },
+      { to: '/distributors', label: 'Distributors', permission: 'distributors.view', icon: Building2 },
       { to: '/contracts', label: 'Contracts', permission: 'contracts.view', icon: FileText },
     ],
   },

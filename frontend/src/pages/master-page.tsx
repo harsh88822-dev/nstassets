@@ -427,9 +427,9 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
       const end = values.end_date ?? ''
       if (start && end && end < start) local.end_date = 'End date cannot be before the start date.'
     }
-    if (catalog === 'customers' || catalog === 'end-customers') {
+    if (catalog === 'customers' || catalog === 'end-customers' || catalog === 'distributors') {
       if ((values.billing_city ?? '').trim() && !(values.billing_state ?? '').trim()) local.billing_state = 'Select a billing state.'
-      if (!sameAsBilling && (values.shipping_city ?? '').trim() && !(values.shipping_state ?? '').trim()) local.shipping_state = 'Select a shipping state.'
+      if (catalog !== 'distributors' && !sameAsBilling && (values.shipping_city ?? '').trim() && !(values.shipping_state ?? '').trim()) local.shipping_state = 'Select a shipping state.'
     }
     if (Object.keys(local).length) {
       const failed = validationError(local)
@@ -499,7 +499,7 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
   const classificationFields = definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'classification')
   const detailFields = definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'details')
   const statusFields = definition.fields.filter((field) => visible(field) && fieldBucket(field) === 'status')
-  const partyCatalog = catalog === 'customers' || catalog === 'end-customers'
+  const partyCatalog = catalog === 'customers' || catalog === 'end-customers' || catalog === 'distributors'
   const groups = (partyCatalog ? [
     {
       title: '',
@@ -510,11 +510,11 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
       description: 'Address used for billing. Select the state, then the city.',
       fields: definition.fields.filter((field) => visible(field) && field.name.startsWith('billing_')),
     },
-    {
+    ...(catalog === 'distributors' ? [] : [{
       title: 'Shipping address',
       description: 'Address used for delivery. Select the state, then the city.',
       fields: definition.fields.filter((field) => visible(field) && field.name.startsWith('shipping_')),
-    },
+    }]),
   ] : [
     {
       title: classificationFields.length && detailFields.length ? 'Classification' : '',
@@ -526,7 +526,7 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
     {
       title: classificationFields.length && detailFields.length ? 'Details' : '',
       description: classificationFields.length && detailFields.length
-        ? (catalog === 'product-types' && !editing ? 'A product number is assigned when you save.' : catalog === 'locations' ? 'The full address and the alias used everywhere this location appears.' : 'The name and the other information stored on this record.')
+        ? (catalog === 'locations' ? 'The full address and the alias used everywhere this location appears.' : 'The name and the other information stored on this record.')
         : undefined,
       fields: [...detailFields, ...statusFields],
     },

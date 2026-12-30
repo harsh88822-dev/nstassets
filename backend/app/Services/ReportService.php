@@ -171,8 +171,6 @@ class ReportService
                 'product_type_id',
                 ['product_types' => ['product_types.id', '=', 'assets.product_type_id']],
                 ['product_types.name', 'assets.asset_code'],
-                extraSelect: ['product_types.product_number as product_number'],
-                extraColumns: [['key' => 'product_number', 'label' => 'Product number']],
             ),
             'by-model' => $this->dimensionReport(
                 $base,
@@ -412,7 +410,6 @@ class ReportService
             ['key' => 'original_serial_number', 'label' => 'Original serial'],
             ['key' => 'rma_date', 'label' => 'RMA date'],
             ['key' => 'product', 'label' => 'Product'],
-            ['key' => 'product_number', 'label' => 'Product number'],
             ['key' => 'category', 'label' => 'Category'],
             ['key' => 'subcategory', 'label' => 'Subcategory'],
             ['key' => 'brand', 'label' => 'Brand'],
@@ -532,7 +529,6 @@ class ReportService
                 DB::raw("coalesce(models.name, '—') as model"),
                 'assets.product_type_id',
                 DB::raw("coalesce(product_types.name, 'Unassigned') as product"),
-                'product_types.product_number as product_number',
                 DB::raw('count(*) as units'),
             )
             ->groupBy(
@@ -546,7 +542,6 @@ class ReportService
                 'models.name',
                 'assets.product_type_id',
                 'product_types.name',
-                'product_types.product_number',
             )
             ->orderBy('category')
             ->orderBy('subcategory')
@@ -565,7 +560,6 @@ class ReportService
                 'model' => $row->model,
                 'product_type_id' => $row->product_type_id,
                 'product' => $row->product,
-                'product_number' => $row->product_number,
                 'units' => (int) $row->units,
             ])
             ->values()
@@ -578,7 +572,6 @@ class ReportService
                 ['key' => 'brand', 'label' => 'Brand'],
                 ['key' => 'model', 'label' => 'Model'],
                 ['key' => 'product', 'label' => 'Product type'],
-                ['key' => 'product_number', 'label' => 'Product number'],
                 ['key' => 'units', 'label' => 'Units (serials)'],
             ],
             'rows' => $rows,

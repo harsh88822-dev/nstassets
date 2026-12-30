@@ -8,6 +8,7 @@ use App\Models\Category;
 use App\Models\Contract;
 use App\Models\CustomerPo;
 use App\Models\Customer;
+use App\Models\Distributor;
 use App\Models\EndCustomer;
 use App\Models\Location;
 use App\Models\Manufacturer;
@@ -115,7 +116,6 @@ class GlobalSearchService
                     'id' => $row->id,
                     'title' => $row->name,
                     'subtitle' => collect([
-                        $row->product_number,
                         $row->category?->name,
                         $row->manufacturer?->name,
                         $row->equipmentModel?->name,
@@ -261,6 +261,28 @@ class GlobalSearchService
                 ->all();
             if ($items !== []) {
                 $groups[] = ['key' => 'end-customers', 'label' => 'End customers', 'items' => $items];
+            }
+        }
+
+        if ($actor->hasPermission('distributors', 'view')) {
+            $items = Distributor::query()
+                ->where(function (Builder $inner) use ($like): void {
+                    $inner->where('name', 'like', $like)->orWhere('email', 'like', $like);
+                })
+                ->orderBy('name')
+                ->limit($perGroup)
+                ->get()
+                ->map(fn (Distributor $row): array => [
+                    'id' => $row->id,
+                    'title' => $row->name,
+                    'subtitle' => $row->email ?? '',
+                    'href' => '/distributors/'.$row->id.'?view=1',
+                    'badge' => 'Distributor',
+                ])
+                ->values()
+                ->all();
+            if ($items !== []) {
+                $groups[] = ['key' => 'distributors', 'label' => 'Distributors', 'items' => $items];
             }
         }
 

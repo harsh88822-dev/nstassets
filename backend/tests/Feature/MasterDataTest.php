@@ -347,6 +347,41 @@ class MasterDataTest extends TestCase
         $this->assertNotSame($customer['code'], $endCustomer['code']);
     }
 
+    public function test_distributors_require_billing_details_and_have_no_shipping_address(): void
+    {
+        $this->signIn($this->userWithRole('super-admin'));
+
+        $this->postJson('/api/v1/distributors', [
+            'name' => 'Incomplete Distributor',
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors([
+            'contact_person',
+            'email',
+            'phone',
+            'billing_address',
+            'billing_state',
+            'billing_city',
+        ]);
+
+        $distributor = $this->postJson('/api/v1/distributors', [
+            'name' => 'West Distribution',
+            'contact_person' => 'Meera',
+            'email' => 'meera@example.com',
+            'phone' => '9888888888',
+            'billing_address' => 'Ring road',
+            'billing_state' => 'Gujarat',
+            'billing_city' => 'Ahmedabad',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->assertNotSame('', $distributor['code']);
+        $this->assertSame('Ring road', $distributor['billing_address']);
+        $this->assertArrayNotHasKey('shipping_address', $distributor);
+        $this->getJson('/api/v1/distributors?search=Ring%20road')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $distributor['id']);
+    }
+
     public function test_product_numbers_are_generated_once_and_never_reused(): void
     {
         $admin = $this->userWithRole('admin');
