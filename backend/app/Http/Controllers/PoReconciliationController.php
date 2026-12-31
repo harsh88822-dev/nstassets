@@ -7,6 +7,7 @@ use App\Models\PoReceiptEntry;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\PoReconciliationService;
+use App\Services\PoSpareService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -14,6 +15,7 @@ class PoReconciliationController extends Controller
 {
     public function __construct(
         private readonly PoReconciliationService $reconciliation,
+        private readonly PoSpareService $spares,
         private readonly ActivityLogger $activity,
     ) {}
 
@@ -39,7 +41,9 @@ class PoReconciliationController extends Controller
         /** @var User $user */
         $user = $request->user();
         $po = $this->find($request, $customerPo);
-        $summary = $this->reconciliation->addReceipt($po, $validated, $user);
+        $this->reconciliation->addReceipt($po, $validated, $user);
+        $this->spares->releaseExcess($user, $po);
+        $summary = $this->reconciliation->summary($po->fresh());
         $this->activity->log('created', 'po-assets', $po->id, null, [
             'received_qty' => $validated['received_qty'],
             'customer_po_item_id' => $validated['customer_po_item_id'] ?? null,
@@ -62,7 +66,9 @@ class PoReconciliationController extends Controller
         $po = $this->find($request, $customerPo);
         $entry = PoReceiptEntry::query()->where('customer_po_id', $po->id)->findOrFail($receipt);
         $before = ['received_qty' => $entry->received_qty, 'remarks' => $entry->remarks];
-        $summary = $this->reconciliation->updateReceipt($po, $entry, $validated, $user);
+        $this->reconciliation->updateReceipt($po, $entry, $validated, $user);
+        $this->spares->releaseExcess($user, $po);
+        $summary = $this->reconciliation->summary($po->fresh());
         $this->activity->log('updated', 'po-assets', $po->id, $before, $validated);
 
         return response()->json(['data' => $summary]);
@@ -70,9 +76,13 @@ class PoReconciliationController extends Controller
 
     public function destroy(Request $request, int $customerPo, int $receipt): JsonResponse
     {
+        /** @var User $user */
+        $user = $request->user();
         $po = $this->find($request, $customerPo);
         $entry = PoReceiptEntry::query()->where('customer_po_id', $po->id)->findOrFail($receipt);
-        $summary = $this->reconciliation->deleteReceipt($po, $entry);
+        $this->reconciliation->deleteReceipt($po, $entry);
+        $this->spares->releaseExcess($user, $po);
+        $summary = $this->reconciliation->summary($po->fresh());
         $this->activity->log('deleted', 'po-assets', $po->id, [
             'received_qty' => $entry->received_qty,
         ], null);

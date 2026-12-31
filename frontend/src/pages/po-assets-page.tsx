@@ -33,7 +33,7 @@ type PoOption = {
 }
 
 type EntryRow = {
-  customer_po_item_id: number
+  customer_po_item_id: number | null
   unit_index: number
   category: string | null
   subcategory: string | null
@@ -69,7 +69,8 @@ type Sheet = {
 
 type DraftRow = {
   row_key: string
-  customer_po_item_id: number
+  customer_po_item_id: number | null
+  product_type_id: number
   unit_index: number
   active_passive: string
   location_id: string
@@ -126,15 +127,22 @@ const PAGE_SIZE = 50
 
 function pageForErrors(errors: Record<string, string>, rows: DraftRow[]): number | null {
   const key = Object.keys(errors)[0]
-  const match = key?.match(/^rows\.(\d+)\.(\d+)\./)
+  const match = key?.match(/^rows\.(.+)\.[a-z_]+$/)
   if (!match) return null
-  const index = rows.findIndex((row) => row.customer_po_item_id === Number(match[1]) && row.unit_index === Number(match[2]))
+  const index = rows.findIndex((row) => rowKey(row) === match[1])
   if (index < 0) return null
   return Math.floor(index / PAGE_SIZE) + 1
 }
 
-function rowKey(row: { row_key?: string; customer_po_item_id: number; unit_index: number }): string {
-  return row.row_key || `${row.customer_po_item_id}.${row.unit_index}`
+function rowKey(row: { row_key?: string; customer_po_item_id: number | null; product_type_id?: number; unit_index: number }): string {
+  if (row.row_key) return row.row_key
+  if (row.customer_po_item_id) return `${row.customer_po_item_id}.${row.unit_index}`
+  return `extra.${row.product_type_id ?? 0}.${row.unit_index}`
+}
+
+function groupKey(row: { customer_po_item_id?: number | null; product_type_id?: number | null }): string {
+  if (row.customer_po_item_id) return `item:${row.customer_po_item_id}`
+  return `extra:${row.product_type_id ?? 0}`
 }
 
 function usageLabel(status: string | null | undefined, boundAway?: boolean, boundPo?: string | null): string {
@@ -148,6 +156,7 @@ function toDraft(row: EntryRow): DraftRow {
   return {
     row_key: rowKey(row),
     customer_po_item_id: row.customer_po_item_id,
+    product_type_id: row.product_type_id,
     unit_index: row.unit_index,
     active_passive: row.active_passive ?? '',
     location_id: row.location_id ? String(row.location_id) : '',
@@ -162,6 +171,7 @@ function toDraft(row: EntryRow): DraftRow {
 function payloadRows(rows: DraftRow[]) {
   return rows.filter((row) => !row.saved).map((row) => ({
     customer_po_item_id: row.customer_po_item_id,
+    product_type_id: row.product_type_id,
     unit_index: row.unit_index,
     active_passive: row.active_passive || null,
     location_id: row.location_id ? Number(row.location_id) : null,
@@ -531,36 +541,38 @@ export function PoAssetsPage() {
     return map
   }, [sheet])
   const unitsByItem = useMemo(() => {
-    const counts = new Map<number, number>()
+    const counts = new Map<string, number>()
     rows.forEach((row) => {
       if (sources.get(rowKey(row))?.bound_spare) return
-      counts.set(row.customer_po_item_id, (counts.get(row.customer_po_item_id) ?? 0) + 1)
+      const key = groupKey(row)
+      counts.set(key, (counts.get(key) ?? 0) + 1)
     })
     return counts
   }, [rows, sources])
   const spareUsedByItem = useMemo(() => {
-    const counts = new Map<number, number>()
+    const counts = new Map<string, number>()
     rows.forEach((row) => {
       if (!sources.get(rowKey(row))?.bound_spare) return
-      counts.set(row.customer_po_item_id, (counts.get(row.customer_po_item_id) ?? 0) + 1)
+      const key = groupKey(row)
+      counts.set(key, (counts.get(key) ?? 0) + 1)
     })
     return counts
   }, [rows, sources])
   const poQtyByItem = useMemo(() => {
-    const counts = new Map<number, number>()
+    const counts = new Map<string, number>()
     sheet?.reconciliation?.lines.forEach((line) => {
-      if (line.customer_po_item_id) counts.set(line.customer_po_item_id, line.po_qty)
+      counts.set(groupKey(line), line.po_qty)
     })
     return counts
   }, [sheet])
   const remainingByItem = useMemo(() => {
-    const counts = new Map<number, number>()
+    const counts = new Map<string, number>()
     sheet?.reconciliation?.lines.forEach((line) => {
-      if (line.customer_po_item_id) counts.set(line.customer_po_item_id, line.missing_qty)
+      if (line.customer_po_item_id) counts.set(groupKey(line), line.open_missing_qty)
     })
     return counts
   }, [sheet])
-  const spareFillGroups = spareGroups.filter((group) => (group.remaining_qty ?? remainingByItem.get(group.customer_po_item_id) ?? 0) > 0 && group.spare_count > 0)
+  const spareFillGroups = spareGroups.filter((group) => (group.remaining_qty ?? remainingByItem.get(`item:${group.customer_po_item_id}`) ?? 0) > 0 && group.spare_count > 0)
   const lastPage = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
   const currentPage = Math.min(page, lastPage)
   const pageStart = (currentPage - 1) * PAGE_SIZE
@@ -649,6 +661,8 @@ export function PoAssetsPage() {
               void api<{ data: Sheet }>(`/api/v1/po-assets/${poId}`).then((response) => {
                 setSheet(response.data)
                 setRows(response.data.rows.map(toDraft))
+                setDraftSavedAt(response.data.draft_saved_at)
+                dirty.current = false
               })
               void reloadSpares()
             }}
@@ -711,7 +725,7 @@ export function PoAssetsPage() {
               </div>
               {spareFillGroups.map((group) => {
                 const line = sheet.reconciliation?.lines.find((item) => item.customer_po_item_id === group.customer_po_item_id)
-                const remaining = group.remaining_qty ?? remainingByItem.get(group.customer_po_item_id) ?? 0
+                const remaining = group.remaining_qty ?? remainingByItem.get(`item:${group.customer_po_item_id}`) ?? 0
                 return (
                   <div key={group.customer_po_item_id} className="flex flex-col gap-2 sm:flex-row sm:items-end">
                     <div className="min-w-64 flex-1">
@@ -768,24 +782,25 @@ export function PoAssetsPage() {
                   const key = rowKey(row)
                   const active = row.active_passive === 'active'
                   const previous = index > 0 ? pageRows[index - 1] : null
-                  const showProduct = !previous || previous.customer_po_item_id !== row.customer_po_item_id
+                  const showProduct = !previous || groupKey(previous) !== groupKey(row)
+                  const itemKey = groupKey(row)
                   return (
                     <Fragment key={key}>
                     {showProduct && (
                       <tr className="border-t border-line bg-paper">
                         <td className="px-2 py-2 text-sm font-medium text-ink" colSpan={8}>
-                          <div>{source?.product ?? 'Product'} · PO qty {poQtyByItem.get(row.customer_po_item_id) ?? unitsByItem.get(row.customer_po_item_id) ?? 0}
+                          <div>{source?.product ?? 'Product'} · PO qty {poQtyByItem.get(itemKey) ?? unitsByItem.get(itemKey) ?? 0}
                           {sheet?.reconciliation?.uses_receipts
-                            ? ` · ${unitsByItem.get(row.customer_po_item_id) ?? 0} received units for data entry`
+                            ? ` · ${unitsByItem.get(itemKey) ?? 0} received units for data entry`
                             : ''}
-                          {(spareUsedByItem.get(row.customer_po_item_id) ?? 0) > 0
-                            ? ` · ${spareUsedByItem.get(row.customer_po_item_id)} spare used`
+                          {(spareUsedByItem.get(itemKey) ?? 0) > 0
+                            ? ` · ${spareUsedByItem.get(itemKey)} spare used`
                             : ''}
-                          {(remainingByItem.get(row.customer_po_item_id) ?? 0) > 0
-                            ? ` · ${remainingByItem.get(row.customer_po_item_id)} still needed`
+                          {(remainingByItem.get(itemKey) ?? 0) > 0
+                            ? ` · ${remainingByItem.get(itemKey)} still needed`
                             : ''}
-                          {(unitsByItem.get(row.customer_po_item_id) ?? 0) > (poQtyByItem.get(row.customer_po_item_id) ?? 0)
-                            ? ` · ${(unitsByItem.get(row.customer_po_item_id) ?? 0) - (poQtyByItem.get(row.customer_po_item_id) ?? 0)} additional NST units`
+                          {(unitsByItem.get(itemKey) ?? 0) > (poQtyByItem.get(itemKey) ?? 0)
+                            ? ` · ${(unitsByItem.get(itemKey) ?? 0) - (poQtyByItem.get(itemKey) ?? 0)} additional NST units`
                             : ''}
                           </div>
                         </td>

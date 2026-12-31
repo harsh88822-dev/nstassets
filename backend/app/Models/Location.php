@@ -32,9 +32,34 @@ class Location extends Model
 
     public function displayLabel(): string
     {
-        $label = self::labelFromParts($this->address, $this->city, $this->state);
+        $name = trim((string) $this->name);
+        $full = self::labelFromParts($this->address, $this->city, $this->state);
 
-        return $label !== '' ? $label : (string) $this->name;
+        if ($name !== '' && ($full === '' || strcasecmp($name, $full) !== 0)) {
+            return $name;
+        }
+
+        $short = self::shortLabel($this->address, $this->city, $this->state);
+
+        return $short !== '' ? $short : $name;
+    }
+
+    public static function shortLabel(mixed $address, mixed $city, mixed $state): string
+    {
+        $address = trim((string) $address);
+        if ($address !== '') {
+            $first = trim(explode(',', $address, 2)[0]);
+            if ($first !== '') {
+                return $first;
+            }
+        }
+
+        $city = trim((string) $city);
+        if ($city !== '') {
+            return $city;
+        }
+
+        return trim((string) $state);
     }
 
     public static function labelFromParts(mixed $address, mixed $city, mixed $state): string

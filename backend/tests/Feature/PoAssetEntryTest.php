@@ -204,6 +204,78 @@ class PoAssetEntryTest extends TestCase
         $this->assertSame(1, Asset::query()->where('serial_number', 'SN-SAVED')->count());
     }
 
+    public function test_additional_part_code_units_are_listed_for_serial_entry(): void
+    {
+        $this->signIn($this->userWithRole('admin'));
+        [$po, $item, $location] = $this->order(2);
+        $extra = $this->extraProduct();
+
+        $this->postJson('/api/v1/po-assets/'.$po['id'].'/receipts', [
+            'customer_po_item_id' => $item,
+            'received_qty' => 2,
+        ])->assertCreated();
+
+        $this->postJson('/api/v1/po-assets/'.$po['id'].'/receipts', [
+            'product_type_id' => $extra->id,
+            'received_qty' => 2,
+            'remarks' => 'Additional part code',
+        ])->assertCreated();
+
+        $sheet = $this->getJson('/api/v1/po-assets/'.$po['id'])->assertOk()->json('data');
+        $extraRows = collect($sheet['rows'])->where('product_type_id', $extra->id)->values();
+        $this->assertCount(4, $sheet['rows']);
+        $this->assertCount(2, $extraRows);
+        $this->assertNull($extraRows[0]['customer_po_item_id']);
+        $this->assertSame('extra.'.$extra->id.'.1', $extraRows[0]['row_key']);
+        $this->assertSame('nst', $extraRows[0]['ownership']);
+        $this->assertStringContainsString('Switch', $extraRows[0]['product']);
+        $this->assertFalse($extraRows[0]['saved']);
+
+        $this->putJson('/api/v1/po-assets/'.$po['id'].'/draft', [
+            'rows' => [[
+                'customer_po_item_id' => null,
+                'product_type_id' => $extra->id,
+                'unit_index' => 1,
+                'location_id' => $location->id,
+                'serial_number' => 'SN-EXTRA-DRAFT',
+                'mac_address' => 'aa:bb:cc:dd:ee:31',
+                'warranty_start' => '2026-01-01',
+                'warranty_end' => '2027-01-01',
+            ]],
+        ])->assertOk();
+
+        $restored = collect($this->getJson('/api/v1/po-assets/'.$po['id'])->json('data.rows'))
+            ->firstWhere('row_key', 'extra.'.$extra->id.'.1');
+        $this->assertSame('SN-EXTRA-DRAFT', $restored['serial_number']);
+
+        $saved = $this->postJson('/api/v1/po-assets/'.$po['id'], [
+            'rows' => [[
+                'customer_po_item_id' => null,
+                'product_type_id' => $extra->id,
+                'unit_index' => 1,
+                'location_id' => $location->id,
+                'serial_number' => 'SN-EXTRA-1',
+                'mac_address' => 'aa:bb:cc:dd:ee:32',
+                'warranty_start' => '2026-01-01',
+                'warranty_end' => '2027-01-01',
+            ]],
+        ])->assertCreated()->json('data');
+
+        $this->assertSame(1, $saved['created']);
+        $asset = Asset::query()->where('serial_number', 'SN-EXTRA-1')->firstOrFail();
+        $this->assertSame($po['id'], $asset->customer_po_id);
+        $this->assertNull($asset->customer_po_item_id);
+        $this->assertSame($extra->id, $asset->product_type_id);
+        $this->assertSame('nst', $asset->ownership);
+        $this->assertEquals(2, $this->getJson('/api/v1/customer-pos/'.$po['id'])->json('data.items.0.qty'));
+
+        $receiptId = collect($this->getJson('/api/v1/po-assets/'.$po['id'].'/reconciliation')->json('data.lines'))
+            ->firstWhere('extra', true)['receipts'][0]['id'];
+        $this->putJson('/api/v1/po-assets/'.$po['id'].'/receipts/'.$receiptId, [
+            'received_qty' => 0.5,
+        ])->assertUnprocessable();
+    }
+
     public function test_viewer_cannot_open_po_asset_entry(): void
     {
         $this->signIn($this->userWithRole('viewer'));
@@ -268,6 +340,24 @@ class PoAssetEntryTest extends TestCase
         return ProductType::query()->create([
             'product_number' => 'PRD-000901',
             'name' => 'Access Point',
+            'category_id' => $category->id,
+            'subcategory_id' => $subcategory->id,
+            'manufacturer_id' => $manufacturer->id,
+            'model_id' => $model->id,
+            'status' => 'active',
+        ]);
+    }
+
+    private function extraProduct(): ProductType
+    {
+        $category = Category::query()->firstOrCreate(['name' => 'Network'], ['status' => 'active']);
+        $subcategory = $category->subcategories()->firstOrCreate(['name' => 'Switch'], ['status' => 'active']);
+        $manufacturer = Manufacturer::query()->firstOrCreate(['name' => 'Cisco'], ['status' => 'active']);
+        $model = $manufacturer->equipmentModels()->firstOrCreate(['name' => 'C9300'], ['status' => 'active']);
+
+        return ProductType::query()->create([
+            'product_number' => 'PRD-000902',
+            'name' => 'Switch',
             'category_id' => $category->id,
             'subcategory_id' => $subcategory->id,
             'manufacturer_id' => $manufacturer->id,

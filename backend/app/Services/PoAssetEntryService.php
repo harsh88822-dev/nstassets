@@ -7,7 +7,9 @@ use App\Models\AssetStatus;
 use App\Models\CustomerPo;
 use App\Models\CustomerPoItem;
 use App\Models\PoAssetDraft;
+use App\Models\PoReceiptEntry;
 use App\Models\PoSpareBinding;
+use App\Models\ProductType;
 use App\Models\User;
 use Illuminate\Validation\ValidationException;
 
@@ -57,13 +59,13 @@ class PoAssetEntryService
             ->where('customer_po_id', $po->id)
             ->first();
         $draftRows = collect($draft?->payload['rows'] ?? [])->keyBy(
-            fn (array $row) => ($row['customer_po_item_id'] ?? '').':'.($row['unit_index'] ?? '')
+            fn (array $row) => $this->draftKey($row)
         );
         $saved = Asset::query()
             ->where('customer_po_id', $po->id)
             ->with('spareBinding.customerPo')
             ->get()
-            ->keyBy(fn (Asset $asset) => $asset->customer_po_item_id.':'.$asset->po_unit_index);
+            ->keyBy(fn (Asset $asset) => $this->savedKey($asset));
         $bound = PoSpareBinding::query()
             ->where('customer_po_id', $po->id)
             ->with(['asset.spareBinding'])
@@ -138,6 +140,44 @@ class PoAssetEntryService
             }
         }
 
+        foreach ($this->extraProductIds($po, $saved) as $productId) {
+            $product = ProductType::query()->with(['category', 'subcategory', 'manufacturer', 'equipmentModel'])->find($productId);
+            if (! $product) {
+                continue;
+            }
+            $units = $this->extraEntryUnits($po, $productId);
+            for ($index = 1; $index <= $units; $index++) {
+                $key = 'extra:'.$productId.':'.$index;
+                $asset = $saved->get($key);
+                $draftRow = $draftRows->get($key, []);
+                $away = $asset?->spareBinding && (int) $asset->spareBinding->customer_po_id !== (int) $po->id;
+                $rows[] = [
+                    'row_key' => 'extra.'.$productId.'.'.$index,
+                    'customer_po_item_id' => null,
+                    'unit_index' => $index,
+                    'category' => $product->category?->name,
+                    'subcategory' => $product->subcategory?->name,
+                    'product' => $this->productLabel($product),
+                    'product_type_id' => $productId,
+                    'ownership' => $asset?->ownership ?: 'nst',
+                    'usage_status' => $asset?->usage_status,
+                    'bound_spare' => false,
+                    'bound_away' => (bool) $away,
+                    'bound_po_number' => $away ? ($asset->spareBinding->customerPo?->purchase_order_number ?: $asset->spareBinding->customerPo?->po_number) : null,
+                    'active_passive' => $asset?->active_passive ?: ($draftRow['active_passive'] ?? 'active'),
+                    'active_passive_locked' => $asset !== null,
+                    'location_id' => $asset?->location_id ?? ($draftRow['location_id'] ?? null),
+                    'serial_number' => $asset?->serial_number ?? ($draftRow['serial_number'] ?? null),
+                    'mac_address' => $asset?->mac_address ?? ($draftRow['mac_address'] ?? null),
+                    'warranty_start' => $asset?->warranty_start?->toDateString() ?? ($draftRow['warranty_start'] ?? null),
+                    'warranty_end' => $asset?->warranty_end?->toDateString() ?? ($draftRow['warranty_end'] ?? null),
+                    'asset_id' => $asset?->id,
+                    'asset_code' => $asset?->asset_code,
+                    'saved' => $asset !== null,
+                ];
+            }
+        }
+
         return [
             'id' => $po->id,
             'po_number' => $po->po_number,
@@ -187,18 +227,22 @@ class PoAssetEntryService
 
         $created = 0;
         $errors = [];
+        $po->loadMissing('items');
 
         foreach ($clean as $row) {
-            $existing = Asset::query()
-                ->where('customer_po_item_id', $row['customer_po_item_id'])
-                ->where('po_unit_index', $row['unit_index'])
-                ->exists();
+            $existing = $this->existingAsset($po, $row);
             if ($existing || $this->rowEmpty($row)) {
                 continue;
             }
 
-            $item = $po->items->firstWhere('id', $row['customer_po_item_id']);
-            $activePassive = $item?->active_passive ?: ($row['active_passive'] ?? null);
+            $item = $row['customer_po_item_id']
+                ? $po->items->firstWhere('id', $row['customer_po_item_id'])
+                : null;
+            $productId = $item?->product_type_id ?? ($row['product_type_id'] ?? null);
+            if (! $productId || (! $item && ! $this->isExtraProduct($po, (int) $productId))) {
+                continue;
+            }
+            $activePassive = $item?->active_passive ?: ($row['active_passive'] ?? ($item ? null : 'active'));
             $fieldErrors = $this->rowErrors($row, $activePassive);
             if ($fieldErrors !== []) {
                 $errors = [...$errors, ...$fieldErrors];
@@ -208,7 +252,7 @@ class PoAssetEntryService
 
             try {
                 $assets = $this->assets->create([
-                    'product_type_id' => $item->product_type_id,
+                    'product_type_id' => $productId,
                     'active_passive' => $activePassive,
                     'project_id' => $po->project_id,
                     'location_id' => $row['location_id'],
@@ -231,9 +275,9 @@ class PoAssetEntryService
             $asset = $assets[0];
             $asset->forceFill([
                 'customer_po_id' => $po->id,
-                'customer_po_item_id' => $item->id,
+                'customer_po_item_id' => $item?->id,
                 'po_unit_index' => $row['unit_index'],
-                'ownership' => $row['unit_index'] <= $this->unitCount($item) ? 'customer' : 'nst',
+                'ownership' => $item && $row['unit_index'] <= $this->unitCount($item) ? 'customer' : 'nst',
                 'usage_status' => 'installed',
             ])->save();
             $created++;
@@ -243,11 +287,8 @@ class PoAssetEntryService
             throw ValidationException::withMessages($errors);
         }
 
-        $remaining = array_values(array_filter($clean, function (array $row): bool {
-            return ! Asset::query()
-                ->where('customer_po_item_id', $row['customer_po_item_id'])
-                ->where('po_unit_index', $row['unit_index'])
-                ->exists();
+        $remaining = array_values(array_filter($clean, function (array $row) use ($po): bool {
+            return ! $this->existingAsset($po, $row);
         }));
 
         if ($remaining === []) {
@@ -290,6 +331,11 @@ class PoAssetEntryService
             return max($received, $savedMax);
         }
 
+        $bound = PoSpareBinding::query()->where('customer_po_item_id', $item->id)->count();
+        if ($bound > 0) {
+            return max($ordered - $bound, $savedMax, 0);
+        }
+
         return max($ordered, $received, $savedMax);
     }
 
@@ -308,17 +354,27 @@ class PoAssetEntryService
             }
         }
 
+        foreach ($this->extraProductIds($po) as $productId) {
+            $units = $this->extraEntryUnits($po, $productId);
+            for ($index = 1; $index <= $units; $index++) {
+                $allowed['extra:'.$productId.':'.$index] = true;
+            }
+        }
+
         $clean = [];
         foreach ($rows as $row) {
             $itemId = (int) ($row['customer_po_item_id'] ?? 0);
+            $productId = (int) ($row['product_type_id'] ?? 0);
             $unit = (int) ($row['unit_index'] ?? 0);
-            if (! isset($allowed[$itemId.':'.$unit])) {
+            $key = $itemId > 0 ? $itemId.':'.$unit : 'extra:'.$productId.':'.$unit;
+            if (! isset($allowed[$key])) {
                 continue;
             }
             $clean[] = [
-                'customer_po_item_id' => $itemId,
+                'customer_po_item_id' => $itemId > 0 ? $itemId : null,
+                'product_type_id' => $itemId > 0 ? null : $productId,
                 'unit_index' => $unit,
-                'active_passive' => in_array($row['active_passive'] ?? null, ['active', 'passive'], true) ? $row['active_passive'] : null,
+                'active_passive' => in_array($row['active_passive'] ?? null, ['active', 'passive'], true) ? $row['active_passive'] : ($itemId > 0 ? null : 'active'),
                 'location_id' => isset($row['location_id']) && $row['location_id'] !== '' && $row['location_id'] !== null ? (int) $row['location_id'] : null,
                 'serial_number' => $this->nullable($row['serial_number'] ?? null),
                 'mac_address' => $this->nullable($row['mac_address'] ?? null),
@@ -375,14 +431,21 @@ class PoAssetEntryService
      */
     private function errorKey(array $row, string $field): string
     {
-        $key = 'rows.'.$row['customer_po_item_id'].'.'.$row['unit_index'];
+        $prefix = $row['customer_po_item_id']
+            ? $row['customer_po_item_id'].'.'.$row['unit_index']
+            : 'extra.'.$row['product_type_id'].'.'.$row['unit_index'];
+        $key = 'rows.'.$prefix;
 
         return $field === '' ? $key.'.' : $key.'.'.$field;
     }
 
     private function productName(CustomerPoItem $item): string
     {
-        $product = $item->productType;
+        return $this->productLabel($item->productType);
+    }
+
+    private function productLabel(?ProductType $product): string
+    {
         if (! $product) {
             return '—';
         }
@@ -394,6 +457,92 @@ class PoAssetEntryService
         ]);
 
         return $parts !== [] ? implode(' · ', $parts) : $product->name;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function draftKey(array $row): string
+    {
+        $itemId = (int) ($row['customer_po_item_id'] ?? 0);
+        if ($itemId > 0) {
+            return $itemId.':'.($row['unit_index'] ?? '');
+        }
+
+        return 'extra:'.((int) ($row['product_type_id'] ?? 0)).':'.($row['unit_index'] ?? '');
+    }
+
+    private function savedKey(Asset $asset): string
+    {
+        if ($asset->customer_po_item_id) {
+            return $asset->customer_po_item_id.':'.$asset->po_unit_index;
+        }
+
+        return 'extra:'.$asset->product_type_id.':'.$asset->po_unit_index;
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<string, Asset>|null  $saved
+     * @return list<int>
+     */
+    private function extraProductIds(CustomerPo $po, $saved = null): array
+    {
+        $fromReceipts = PoReceiptEntry::query()
+            ->where('customer_po_id', $po->id)
+            ->whereNull('customer_po_item_id')
+            ->pluck('product_type_id');
+        $fromSaved = Asset::query()
+            ->where('customer_po_id', $po->id)
+            ->whereNull('customer_po_item_id')
+            ->pluck('product_type_id');
+
+        return $fromReceipts
+            ->merge($fromSaved)
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    private function extraEntryUnits(CustomerPo $po, int $productId): int
+    {
+        $received = (float) PoReceiptEntry::query()
+            ->where('customer_po_id', $po->id)
+            ->whereNull('customer_po_item_id')
+            ->where('product_type_id', $productId)
+            ->sum('received_qty');
+        $savedMax = (int) Asset::query()
+            ->where('customer_po_id', $po->id)
+            ->whereNull('customer_po_item_id')
+            ->where('product_type_id', $productId)
+            ->max('po_unit_index');
+
+        return max((int) floor($received + 0.00001), $savedMax);
+    }
+
+    private function isExtraProduct(CustomerPo $po, int $productId): bool
+    {
+        return in_array($productId, $this->extraProductIds($po), true);
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function existingAsset(CustomerPo $po, array $row): bool
+    {
+        $query = Asset::query()
+            ->where('customer_po_id', $po->id)
+            ->where('po_unit_index', $row['unit_index']);
+
+        if (! empty($row['customer_po_item_id'])) {
+            return $query->where('customer_po_item_id', $row['customer_po_item_id'])->exists();
+        }
+
+        return $query
+            ->whereNull('customer_po_item_id')
+            ->where('product_type_id', $row['product_type_id'] ?? 0)
+            ->exists();
     }
 
     private function nullable(mixed $value): ?string

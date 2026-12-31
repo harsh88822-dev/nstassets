@@ -90,7 +90,8 @@ class PoAssetEntryController extends Controller
     {
         $validated = $request->validate([
             'rows' => ['present', 'array'],
-            'rows.*.customer_po_item_id' => ['required', 'integer'],
+            'rows.*.customer_po_item_id' => ['nullable', 'integer'],
+            'rows.*.product_type_id' => ['nullable', 'integer'],
             'rows.*.unit_index' => ['required', 'integer', 'min:1'],
             'rows.*.active_passive' => ['nullable', 'in:active,passive'],
             'rows.*.location_id' => ['nullable', 'integer'],
@@ -111,7 +112,8 @@ class PoAssetEntryController extends Controller
     {
         $validated = $request->validate([
             'rows' => ['required', 'array'],
-            'rows.*.customer_po_item_id' => ['required', 'integer'],
+            'rows.*.customer_po_item_id' => ['nullable', 'integer'],
+            'rows.*.product_type_id' => ['nullable', 'integer'],
             'rows.*.unit_index' => ['required', 'integer', 'min:1'],
             'rows.*.active_passive' => ['nullable', 'in:active,passive'],
             'rows.*.location_id' => ['nullable', 'integer', 'exists:locations,id'],
@@ -125,6 +127,8 @@ class PoAssetEntryController extends Controller
         $user = $request->user();
         $po = $this->find($request, $customerPo);
         $result = $this->entries->saveAssets($user, $po, $validated['rows']);
+        $this->spares->releaseExcess($user, $po);
+        $result['sheet'] = $this->entries->sheet($user, $po->fresh());
 
         if ($result['created'] > 0) {
             $this->activity->log('created', 'assets', $po->id, null, [

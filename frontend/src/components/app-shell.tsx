@@ -31,8 +31,9 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui'
+import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 
@@ -101,14 +102,30 @@ const groups: NavGroup[] = [
 export function AppShell() {
   const { user, can, logout } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [dark, setDark] = useState(() => localStorage.getItem('nst-theme') === 'dark')
+  const [counts, setCounts] = useState<Record<string, number>>({})
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
     localStorage.setItem('nst-theme', dark ? 'dark' : 'light')
   }, [dark])
+
+  useEffect(() => {
+    let cancelled = false
+    api<{ data: Record<string, number> }>('/api/v1/nav-counts')
+      .then((response) => {
+        if (!cancelled) setCounts(response.data ?? {})
+      })
+      .catch(() => {
+        if (!cancelled) setCounts({})
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [location.pathname, user?.id])
 
   async function signOut() {
     await logout()
@@ -155,25 +172,43 @@ export function AppShell() {
                   {group.label}
                 </p>
               )}
-              {group.items.map((item) => (
-                <NavLink
-                  key={item.to}
-                  onClick={() => setMobileOpen(false)}
-                  to={item.to}
-                  end={item.end}
-                  title={item.label}
-                  className={({ isActive }) =>
-                    cn(
-                      'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted hover:bg-paper hover:text-ink',
-                      !showLabels && 'justify-center px-2',
-                      isActive && 'bg-ink text-card hover:bg-ink hover:text-card',
-                    )
-                  }
-                >
-                  <item.icon className="h-4 w-4 shrink-0" />
-                  {showLabels && <span className="truncate">{item.label}</span>}
-                </NavLink>
-              ))}
+              {group.items.map((item) => {
+                const count = counts[item.to.replace(/^\//, '')]
+                const title = count == null ? item.label : `${item.label} (${count.toLocaleString()})`
+                return (
+                  <NavLink
+                    key={item.to}
+                    onClick={() => setMobileOpen(false)}
+                    to={item.to}
+                    end={item.end}
+                    title={title}
+                    className={({ isActive }) =>
+                      cn(
+                        'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted hover:bg-paper hover:text-ink',
+                        !showLabels && 'justify-center px-2',
+                        isActive && 'bg-ink text-card hover:bg-ink hover:text-card',
+                      )
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <item.icon className="h-4 w-4 shrink-0" />
+                        {showLabels && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+                        {showLabels && count != null && (
+                          <span
+                            className={cn(
+                              'ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                              isActive ? 'bg-card/15 text-card' : 'bg-paper text-muted',
+                            )}
+                          >
+                            {count.toLocaleString()}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </NavLink>
+                )
+              })}
             </div>
           ))}
         </nav>

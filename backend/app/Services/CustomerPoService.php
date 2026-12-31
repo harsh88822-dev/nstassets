@@ -49,7 +49,7 @@ class CustomerPoService
             $payload['updated_by'] = $actor->id;
             $record->fill($payload);
             $record->save();
-            $this->syncItems($record, $data['items'], true);
+            $this->syncItems($record, $data['items'], true, $actor);
 
             return $record->fresh(['items']) ?? $record;
         });
@@ -99,7 +99,7 @@ class CustomerPoService
     /**
      * @param  list<array<string, mixed>>  $items
      */
-    private function syncItems(CustomerPo $record, array $items, bool $keepingExisting = false): void
+    private function syncItems(CustomerPo $record, array $items, bool $keepingExisting = false, ?User $actor = null): void
     {
         $existing = $keepingExisting ? $record->items()->get()->values() : collect();
         $existingProductIds = $existing->pluck('product_type_id')->map(fn ($id) => (int) $id)->all();
@@ -181,6 +181,9 @@ class CustomerPoService
 
         if ($qtyChanged) {
             app(PoReconciliationService::class)->afterQuantityChange($record);
+            if ($actor) {
+                app(PoSpareService::class)->releaseExcess($actor, $record);
+            }
         }
     }
 

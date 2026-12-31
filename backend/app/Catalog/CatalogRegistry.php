@@ -155,7 +155,15 @@ class CatalogRegistry
                             'city' => 'Enter a state, city, or address.',
                         ]);
                     }
-                    $data['name'] = Location::labelFromParts($data['address'], $data['city'], $data['state']);
+                    $existingName = trim((string) ($record?->getAttribute('name') ?? ''));
+                    $existingFull = $record
+                        ? Location::labelFromParts($record->getAttribute('address'), $record->getAttribute('city'), $record->getAttribute('state'))
+                        : '';
+                    if ($existingName !== '' && ($existingFull === '' || strcasecmp($existingName, $existingFull) !== 0)) {
+                        $data['name'] = $existingName;
+                    } else {
+                        $data['name'] = Location::shortLabel($data['address'], $data['city'], $data['state']);
+                    }
                     $data['type'] = $record?->type ?: 'site';
                     $data['parent_id'] = $record?->parent_id;
 

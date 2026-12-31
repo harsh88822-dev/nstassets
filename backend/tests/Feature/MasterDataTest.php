@@ -283,7 +283,7 @@ class MasterDataTest extends TestCase
             'status' => 'active',
         ])->assertCreated()->json('data');
 
-        $this->assertSame('Ahmedabad, Gujarat', $location['name']);
+        $this->assertSame('Ahmedabad', $location['name']);
         $this->assertSame('Gujarat', $location['state']);
         $this->assertSame('Ahmedabad', $location['city']);
         $this->assertNull($location['address']);
@@ -302,7 +302,7 @@ class MasterDataTest extends TestCase
 
         $this->getJson('/api/v1/locations?dropdown=1')
             ->assertOk()
-            ->assertJsonPath('data.0.name', 'Ahmedabad, Gujarat');
+            ->assertJsonPath('data.0.name', 'Ahmedabad');
 
         \App\Models\Location::query()->create([
             'name' => 'Head office',
@@ -315,8 +315,22 @@ class MasterDataTest extends TestCase
 
         $this->getJson('/api/v1/locations?dropdown=1')
             ->assertOk()
-            ->assertJsonFragment(['name' => 'SG Highway, Ahmedabad, Gujarat'])
-            ->assertJsonMissing(['name' => 'Head office']);
+            ->assertJsonFragment(['name' => 'Head office'])
+            ->assertJsonMissing(['name' => 'SG Highway, Ahmedabad, Gujarat']);
+
+        \App\Models\Location::query()->create([
+            'name' => 'Prime Minister\'s Office, Seva Teerth, New Delhi – 110011, New Delhi, Delhi',
+            'state' => 'Delhi',
+            'city' => 'New Delhi',
+            'address' => 'Prime Minister\'s Office, Seva Teerth, New Delhi – 110011',
+            'type' => 'site',
+            'status' => 'active',
+        ]);
+
+        $this->getJson('/api/v1/locations?dropdown=1')
+            ->assertOk()
+            ->assertJsonFragment(['name' => 'Prime Minister\'s Office'])
+            ->assertJsonMissing(['name' => 'Prime Minister\'s Office, Seva Teerth, New Delhi – 110011, New Delhi, Delhi']);
     }
 
     public function test_contracts_are_filtered_by_customer_and_models_by_manufacturer(): void

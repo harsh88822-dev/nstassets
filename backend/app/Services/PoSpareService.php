@@ -27,7 +27,7 @@ class PoSpareService
 
         return $po->items->map(function (CustomerPoItem $item) use ($user, $po, $lines): array {
             $line = $lines->get($item->id, []);
-            $remaining = (float) ($line['missing_qty'] ?? 0);
+            $remaining = (float) ($line['open_missing_qty'] ?? $line['missing_qty'] ?? 0);
             $spares = $this->spareQuery($user, $item, $po)
                 ->with(['location:id,name,city,state,address', 'project:id,name', 'productType:id,name', 'customer:id,name'])
                 ->orderBy('serial_number')
@@ -93,7 +93,7 @@ class PoSpareService
             $locked = CustomerPo::query()->whereKey($po->id)->lockForUpdate()->firstOrFail();
             $original = $this->reconciliation->originalQuantities($locked);
             $line = collect($this->reconciliation->summary($locked)['lines'])->firstWhere('customer_po_item_id', $item->id);
-            $remaining = (float) ($line['missing_qty'] ?? 0);
+            $remaining = (float) ($line['open_missing_qty'] ?? $line['missing_qty'] ?? 0);
             if (count($assetIds) - $remaining > 0.00001) {
                 throw ValidationException::withMessages([
                     'asset_ids' => $remaining <= 0
@@ -192,6 +192,7 @@ class PoSpareService
 
         return DB::transaction(function () use ($user, $po, $rows): array {
             $locked = CustomerPo::query()->whereKey($po->id)->lockForUpdate()->firstOrFail();
+            $locked->load('items');
             $original = $this->reconciliation->originalQuantities($locked);
 
             foreach ($rows as $row) {
@@ -220,7 +221,7 @@ class PoSpareService
 
                 $asset->forceFill([
                     'usage_status' => $status,
-                    'ownership' => $status === 'spare' ? 'nst' : 'customer',
+                    'ownership' => $this->ownershipAfterMark($asset, $locked, $status, $binding),
                     'installation_date' => $status === 'installed' ? ($asset->installation_date?->toDateString() ?? now()->toDateString()) : $asset->installation_date,
                     'updated_by' => $user->id,
                 ])->save();
@@ -229,6 +230,45 @@ class PoSpareService
             $this->reconciliation->assertOriginalQuantities($locked, $original);
 
             return ['marked' => count($rows)];
+        });
+    }
+
+    public function releaseExcess(User $user, CustomerPo $po): void
+    {
+        DB::transaction(function () use ($user, $po): void {
+            $locked = CustomerPo::query()->whereKey($po->id)->lockForUpdate()->firstOrFail();
+            $locked->load('items');
+            $original = $this->reconciliation->originalQuantities($locked);
+            $summary = $this->reconciliation->summary($locked);
+            $lines = collect($summary['lines'])->keyBy('customer_po_item_id');
+
+            foreach ($locked->items as $item) {
+                $line = $lines->get($item->id, []);
+                $needed = max((float) ($item->qty) - (float) ($line['received_qty'] ?? 0), 0);
+                $bindings = PoSpareBinding::query()
+                    ->where('customer_po_id', $locked->id)
+                    ->where('customer_po_item_id', $item->id)
+                    ->orderByDesc('id')
+                    ->lockForUpdate()
+                    ->get();
+                $excess = $bindings->count() - (int) floor($needed + 0.00001);
+                if ($excess <= 0) {
+                    continue;
+                }
+
+                foreach ($bindings->take($excess) as $binding) {
+                    $asset = Asset::query()->whereKey($binding->asset_id)->lockForUpdate()->first();
+                    if (! $asset) {
+                        $binding->delete();
+
+                        continue;
+                    }
+                    $this->release($asset, $binding, $user);
+                }
+                $this->reopenAndClamp($locked, $item);
+            }
+
+            $this->reconciliation->assertOriginalQuantities($locked, $original);
         });
     }
 
@@ -268,6 +308,24 @@ class PoSpareService
 
         $asset->forceFill($restore)->save();
         $binding->delete();
+    }
+
+    private function ownershipAfterMark(Asset $asset, CustomerPo $po, string $status, ?PoSpareBinding $binding): string
+    {
+        if ($status === 'spare' || $binding) {
+            return 'nst';
+        }
+        if (! $asset->customer_po_item_id) {
+            return 'nst';
+        }
+
+        $item = $po->items->firstWhere('id', $asset->customer_po_item_id);
+        $ordered = $item ? (int) floor(((float) $item->qty) + 0.00001) : 0;
+        if ($ordered > 0 && (int) $asset->po_unit_index > $ordered) {
+            return 'nst';
+        }
+
+        return 'customer';
     }
 
     private function qtyLabel(float $qty): string

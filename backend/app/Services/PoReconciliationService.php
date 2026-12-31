@@ -49,6 +49,7 @@ class PoReconciliationService
             ->selectRaw('customer_po_item_id, count(*) as total')
             ->groupBy('customer_po_item_id')
             ->pluck('total', 'customer_po_item_id');
+        $withinNstCounts = $this->withinNstCounts($po);
 
         $usesReceipts = $receipts->isNotEmpty();
         $lines = [];
@@ -58,12 +59,25 @@ class PoReconciliationService
             $received = $itemReceipts->isNotEmpty()
                 ? $this->qty($itemReceipts->sum(fn (PoReceiptEntry $entry) => (float) $entry->received_qty))
                 : $this->qty((float) ($assetCounts[$item->id] ?? 0));
-            $lines[] = $this->line($item, $received, $closures->get($item->id), $itemReceipts, (int) ($assetCounts[$item->id] ?? 0), (int) ($boundCounts[$item->id] ?? 0));
+            $lines[] = $this->line(
+                $item,
+                $received,
+                $closures->get($item->id),
+                $itemReceipts,
+                (int) ($assetCounts[$item->id] ?? 0),
+                (int) ($boundCounts[$item->id] ?? 0),
+                (int) ($withinNstCounts[$item->id] ?? 0),
+            );
         }
 
         foreach ($receipts->whereNull('customer_po_item_id')->groupBy('product_type_id') as $productId => $extraReceipts) {
             $first = $extraReceipts->first();
             $received = $this->qty($extraReceipts->sum(fn (PoReceiptEntry $entry) => (float) $entry->received_qty));
+            $savedAssets = Asset::query()
+                ->where('customer_po_id', $po->id)
+                ->whereNull('customer_po_item_id')
+                ->where('product_type_id', $productId)
+                ->count();
             $lines[] = [
                 'customer_po_item_id' => null,
                 'extra' => true,
@@ -81,7 +95,7 @@ class PoReconciliationService
                 'additional_qty' => $received,
                 'customer_qty' => 0.0,
                 'nst_qty' => $received,
-                'saved_assets' => 0,
+                'saved_assets' => $savedAssets,
                 'bound_spare_qty' => 0.0,
                 'remarks' => $extraReceipts->pluck('remarks')->filter()->implode(' · '),
                 'ownership' => 'nst',
@@ -262,7 +276,7 @@ class PoReconciliationService
             $original = $this->originalQuantities($locked);
             $entry = PoReceiptEntry::query()->where('customer_po_id', $locked->id)->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             $nextQty = $this->positiveQty($data['received_qty'] ?? $entry->received_qty);
-            $this->assertReceiptTotal($locked, $entry->customer_po_item_id, $nextQty, $entry->id);
+            $this->assertReceiptTotal($locked, $entry->customer_po_item_id, $nextQty, $entry->id, $entry->product_type_id);
 
             $entry->fill([
                 'received_qty' => $nextQty,
@@ -287,7 +301,7 @@ class PoReconciliationService
             $locked = CustomerPo::query()->whereKey($po->id)->lockForUpdate()->firstOrFail();
             $original = $this->originalQuantities($locked);
             $entry = PoReceiptEntry::query()->where('customer_po_id', $locked->id)->whereKey($entry->id)->lockForUpdate()->firstOrFail();
-            $this->assertReceiptTotal($locked, $entry->customer_po_item_id, 0, $entry->id);
+            $this->assertReceiptTotal($locked, $entry->customer_po_item_id, 0, $entry->id, $entry->product_type_id);
             $item = $entry->customerPoItem;
             $entry->delete();
             $this->reopen($locked);
@@ -418,13 +432,16 @@ class PoReconciliationService
      * @param  \Illuminate\Support\Collection<int, PoReceiptEntry>  $receipts
      * @return array<string, mixed>
      */
-    private function line(CustomerPoItem $item, float $received, ?PoMissingClosure $closure, $receipts, int $savedAssets, int $boundSpares = 0): array
+    private function line(CustomerPoItem $item, float $received, ?PoMissingClosure $closure, $receipts, int $savedAssets, int $boundSpares = 0, int $withinNst = 0): array
     {
         $poQty = $this->qty((float) $item->qty);
         $bound = $this->qty((float) $boundSpares);
         $covered = $this->qty($received + $bound);
         $additional = $this->qty(max($received - $poQty, 0));
-        $customerQty = $this->qty(min($received, $poQty));
+        $customerCovered = $this->qty(min($received, $poQty));
+        $within = $this->qty(min((float) $withinNst, $customerCovered));
+        $customerQty = $this->qty(max($customerCovered - $within, 0));
+        $nstQty = $this->qty($additional + $bound + $within);
         $missing = $this->qty(max($poQty - $covered, 0));
         $closed = $this->qty(min((float) ($closure?->closed_qty ?? 0), $missing));
         $openMissing = $this->qty(max($missing - $closed, 0));
@@ -447,12 +464,39 @@ class PoReconciliationService
             'open_missing_qty' => $openMissing,
             'additional_qty' => $additional,
             'customer_qty' => $customerQty,
-            'nst_qty' => $this->qty($additional + $bound),
+            'nst_qty' => $nstQty,
             'saved_assets' => $savedAssets,
             'remarks' => collect([$receipts->pluck('remarks')->filter()->implode(' · '), $closure?->remarks])->filter()->implode(' · '),
-            'ownership' => $additional > 0 ? 'mixed' : ($openMissing > 0 ? 'missing' : 'customer'),
+            'ownership' => $nstQty > 0 && $customerQty > 0 ? 'mixed' : ($nstQty > 0 ? 'nst' : ($openMissing > 0 ? 'missing' : 'customer')),
             'receipts' => $receipts->map(fn (PoReceiptEntry $entry) => $this->receiptRow($entry))->values()->all(),
         ];
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function withinNstCounts(CustomerPo $po): array
+    {
+        $counts = [];
+        $po->loadMissing('items');
+        $limits = $po->items->mapWithKeys(fn (CustomerPoItem $item) => [$item->id => (int) floor(((float) $item->qty) + 0.00001)]);
+
+        Asset::query()
+            ->where('customer_po_id', $po->id)
+            ->whereNotNull('customer_po_item_id')
+            ->where(function ($query): void {
+                $query->where('usage_status', 'spare')->orWhere('ownership', 'nst');
+            })
+            ->get(['customer_po_item_id', 'po_unit_index'])
+            ->each(function (Asset $asset) use (&$counts, $limits): void {
+                $itemId = (int) $asset->customer_po_item_id;
+                $limit = (int) ($limits[$itemId] ?? 0);
+                if ($limit > 0 && (int) $asset->po_unit_index > 0 && (int) $asset->po_unit_index <= $limit) {
+                    $counts[$itemId] = ($counts[$itemId] ?? 0) + 1;
+                }
+            });
+
+        return $counts;
     }
 
     /**
@@ -503,18 +547,31 @@ class PoReconciliationService
         return null;
     }
 
-    private function assertReceiptTotal(CustomerPo $po, ?int $itemId, float $replacementQty, int $exceptId): void
+    private function assertReceiptTotal(CustomerPo $po, ?int $itemId, float $replacementQty, int $exceptId, ?int $productTypeId = null): void
     {
-        if (! $itemId) {
+        if ($itemId) {
+            $other = (float) PoReceiptEntry::query()
+                ->where('customer_po_id', $po->id)
+                ->where('customer_po_item_id', $itemId)
+                ->when($exceptId > 0, fn ($query) => $query->where('id', '!=', $exceptId))
+                ->sum('received_qty');
+            $saved = Asset::query()->where('customer_po_item_id', $itemId)->count();
+        } elseif ($productTypeId) {
+            $other = (float) PoReceiptEntry::query()
+                ->where('customer_po_id', $po->id)
+                ->whereNull('customer_po_item_id')
+                ->where('product_type_id', $productTypeId)
+                ->when($exceptId > 0, fn ($query) => $query->where('id', '!=', $exceptId))
+                ->sum('received_qty');
+            $saved = Asset::query()
+                ->where('customer_po_id', $po->id)
+                ->whereNull('customer_po_item_id')
+                ->where('product_type_id', $productTypeId)
+                ->count();
+        } else {
             return;
         }
 
-        $other = (float) PoReceiptEntry::query()
-            ->where('customer_po_id', $po->id)
-            ->where('customer_po_item_id', $itemId)
-            ->when($exceptId > 0, fn ($query) => $query->where('id', '!=', $exceptId))
-            ->sum('received_qty');
-        $saved = Asset::query()->where('customer_po_item_id', $itemId)->count();
         $next = $exceptId > 0 ? $other + $replacementQty : $replacementQty;
         if ($next + 0.00001 < $saved) {
             throw ValidationException::withMessages([

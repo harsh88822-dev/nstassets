@@ -109,12 +109,13 @@ class PoAssetExcelService
             if (! empty($row['bound_spare'])) {
                 continue;
             }
-            $key = $row['customer_po_item_id'].':'.$row['unit_index'];
+            $key = (string) ($row['row_key'] ?? ($row['customer_po_item_id'].':'.$row['unit_index']));
             $units[$key] = $row;
             $queues[$this->matchKey($row['category'] ?? '', $row['subcategory'] ?? '', $row['product'], (string) $row['unit_index'])][] = $key;
             if (! $row['saved']) {
                 $draft[$key] = [
                     'customer_po_item_id' => $row['customer_po_item_id'],
+                    'product_type_id' => $row['product_type_id'] ?? null,
                     'unit_index' => $row['unit_index'],
                     'active_passive' => $row['active_passive'],
                     'location_id' => $row['location_id'],
@@ -296,9 +297,13 @@ class PoAssetExcelService
         $unit = (int) ($values['unit'] ?? 0);
         $itemId = (int) ($values['line_id'] ?? 0);
         if ($itemId > 0 && $unit > 0) {
-            $key = $itemId.':'.$unit;
+            $key = $itemId.'.'.$unit;
             if (isset($units[$key])) {
                 return $key;
+            }
+            $legacy = $itemId.':'.$unit;
+            if (isset($units[$legacy])) {
+                return $legacy;
             }
         }
 

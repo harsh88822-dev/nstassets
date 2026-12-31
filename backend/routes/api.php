@@ -12,6 +12,7 @@ use App\Http\Controllers\PoReconciliationController;
 use App\Http\Controllers\ProductImportController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\LocationPlaceController;
+use App\Http\Controllers\NavCountController;
 use App\Http\Controllers\PreferenceController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RmaController;
@@ -34,6 +35,7 @@ Route::prefix('v1')->group(function () {
         Route::get('dashboard', [DashboardController::class, 'index'])->middleware('permission:dashboard,view');
         Route::get('dashboard/search', [DashboardController::class, 'search'])->middleware('permission:dashboard,view');
         Route::get('dashboard/expiry', [DashboardController::class, 'expiry'])->middleware('permission:dashboard,view');
+        Route::get('nav-counts', [NavCountController::class, 'index']);
 
         Route::get('reports', [ReportController::class, 'index'])->middleware('permission:reports,view');
         Route::get('reports/{type}', [ReportController::class, 'show'])->middleware('permission:reports,view');
