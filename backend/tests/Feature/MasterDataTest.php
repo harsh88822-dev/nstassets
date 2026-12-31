@@ -3,9 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Category;
+use App\Models\Customer;
+use App\Models\EndCustomer;
 use App\Models\IdentifierSequence;
 use App\Models\Manufacturer;
 use App\Models\ProductType;
+use App\Models\Project;
 use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\ReferenceDataSeeder;
@@ -82,8 +85,117 @@ class MasterDataTest extends TestCase
             ->assertJsonMissing(['name' => 'Network']);
 
         $this->deleteJson('/api/v1/subcategories/'.$switches['id'])->assertOk();
+        $this->postJson('/api/v1/subcategories', [
+            'category_id' => $network['id'],
+            'name' => 'Switches',
+            'status' => 'active',
+        ])->assertCreated();
+        $recreatedSwitch = $this->getJson('/api/v1/subcategories?dropdown=1&category_id='.$network['id'])
+            ->assertOk()
+            ->json('data.0.id');
+        $this->deleteJson('/api/v1/subcategories/'.$recreatedSwitch)->assertOk();
         $this->deleteJson('/api/v1/categories/'.$network['id'])->assertOk();
         $this->assertSoftDeleted('categories', ['id' => $network['id']]);
+    }
+
+    public function test_deleted_category_name_can_be_created_again(): void
+    {
+        $admin = $this->userWithRole('admin');
+        $this->signIn($admin);
+
+        $created = $this->postJson('/api/v1/categories', [
+            'name' => 'Layout check',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->postJson('/api/v1/categories', [
+            'name' => 'Layout check',
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['name']);
+
+        $this->deleteJson('/api/v1/categories/'.$created['id'])->assertOk();
+        $this->getJson('/api/v1/categories?search=Layout%20check')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+
+        $recreated = $this->postJson('/api/v1/categories', [
+            'name' => 'Layout check',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->assertNotSame($created['id'], $recreated['id']);
+        $this->getJson('/api/v1/categories?search=Layout%20check')
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'Layout check');
+    }
+
+    public function test_deleted_customer_po_lines_do_not_keep_catalog_records_in_use(): void
+    {
+        $this->signIn($this->userWithRole('admin'));
+
+        $category = $this->postJson('/api/v1/categories', [
+            'name' => 'Reuse Network',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+        $subcategory = $this->postJson('/api/v1/subcategories', [
+            'category_id' => $category['id'],
+            'name' => 'Reuse Switches',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+        $manufacturer = $this->postJson('/api/v1/manufacturers', [
+            'name' => 'Reuse Cisco',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+        $product = $this->postJson('/api/v1/product-types', [
+            'category_id' => $category['id'],
+            'subcategory_id' => $subcategory['id'],
+            'manufacturer_id' => $manufacturer['id'],
+            'model' => 'R9300',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $customer = Customer::query()->create(['name' => 'Reuse Customer', 'code' => 'REUSEC', 'status' => 'active']);
+        $endCustomer = EndCustomer::query()->create(['name' => 'Reuse Site', 'code' => 'REUSES', 'status' => 'active']);
+        $project = Project::query()->create(['name' => 'Reuse Project', 'code' => 'REUSEP', 'status' => 'active']);
+
+        $po = $this->postJson('/api/v1/customer-pos', [
+            'purchase_order_number' => 'PO-REUSE-1',
+            'purchase_order_date' => '2026-12-31',
+            'customer_id' => $customer->id,
+            'end_customer_id' => $endCustomer->id,
+            'project_id' => $project->id,
+            'items' => [[
+                'product_type_id' => $product['id'],
+                'active_passive' => 'active',
+                'qty' => 1,
+                'unit_price' => 10,
+            ]],
+        ])->assertCreated()->json('data');
+
+        $this->deleteJson('/api/v1/product-types/'.$product['id'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['record']);
+
+        $this->deleteJson('/api/v1/customer-pos/'.$po['id'])->assertOk();
+
+        $this->deleteJson('/api/v1/product-types/'.$product['id'])->assertOk();
+        $this->deleteJson('/api/v1/subcategories/'.$subcategory['id'])->assertOk();
+        $this->deleteJson('/api/v1/categories/'.$category['id'])->assertOk();
+
+        $recreated = $this->postJson('/api/v1/categories', [
+            'name' => 'Reuse Network',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+        $this->postJson('/api/v1/subcategories', [
+            'category_id' => $recreated['id'],
+            'name' => 'Reuse Switches',
+            'status' => 'active',
+        ])->assertCreated();
+        $this->postJson('/api/v1/subcategories', [
+            'category_id' => $category['id'],
+            'name' => 'Reuse Switches',
+            'status' => 'active',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['category_id']);
     }
 
     public function test_product_type_must_use_a_subcategory_from_the_selected_category(): void
@@ -379,6 +491,24 @@ class MasterDataTest extends TestCase
         $this->assertSame('PRD-000003', $third['product_number']);
         $this->assertSame(4, IdentifierSequence::query()->where('sequence_key', 'product')->value('next_number'));
         $this->assertSoftDeleted(ProductType::class, ['id' => $first['id']]);
+    }
+
+    public function test_product_create_skips_product_numbers_that_are_already_saved(): void
+    {
+        $admin = $this->userWithRole('admin');
+        $this->signIn($admin);
+
+        $payload = $this->productPayload();
+        $this->postJson('/api/v1/product-types', $payload)->assertCreated();
+
+        IdentifierSequence::query()->where('sequence_key', 'product')->update(['next_number' => 1]);
+
+        $created = $this->postJson('/api/v1/product-types', [...$payload, 'model' => 'C9500'])
+            ->assertCreated()
+            ->json('data');
+
+        $this->assertSame('PRD-000002', $created['product_number']);
+        $this->assertSame(3, IdentifierSequence::query()->where('sequence_key', 'product')->value('next_number'));
     }
 
     public function test_asset_statuses_can_be_edited_and_deleted(): void

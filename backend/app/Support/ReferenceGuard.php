@@ -18,6 +18,15 @@ class ReferenceGuard
         return $query->count();
     }
 
+    public static function countLiveCustomerPoLines(string $column, int $id): int
+    {
+        return DB::table('customer_po_items')
+            ->join('customer_pos', 'customer_pos.id', '=', 'customer_po_items.customer_po_id')
+            ->where('customer_po_items.'.$column, $id)
+            ->whereNull('customer_pos.deleted_at')
+            ->count();
+    }
+
     /**
      * @param  array<string, int>  $counts
      */

@@ -123,12 +123,33 @@ class IdentifierService
                 $sequence = IdentifierSequence::query()->whereKey($sequence->id)->lockForUpdate()->firstOrFail();
             }
 
-            $number = (int) $sequence->next_number;
-            $sequence->next_number = $number + 1;
+            $prefix = (string) $sequence->prefix;
+            $pad = (int) $sequence->pad_length;
+            $number = max((int) $sequence->next_number, $this->highestProductNumber($prefix) + 1);
+
+            do {
+                $code = $prefix.'-'.str_pad((string) $number, $pad, '0', STR_PAD_LEFT);
+                $number++;
+            } while (DB::table('product_types')->where('product_number', $code)->exists());
+
+            $sequence->next_number = $number;
             $sequence->save();
 
-            return $sequence->prefix.'-'.str_pad((string) $number, (int) $sequence->pad_length, '0', STR_PAD_LEFT);
+            return $code;
         });
+    }
+
+    private function highestProductNumber(string $prefix): int
+    {
+        $highest = 0;
+
+        foreach (DB::table('product_types')->where('product_number', 'like', $prefix.'-%')->pluck('product_number') as $existing) {
+            if (preg_match('/^'.preg_quote($prefix, '/').'-(\d+)$/', (string) $existing, $matches) === 1) {
+                $highest = max($highest, (int) $matches[1]);
+            }
+        }
+
+        return $highest;
     }
 
     /**

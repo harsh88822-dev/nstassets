@@ -52,7 +52,7 @@ class CatalogRegistry
                 'products' => fn (Category $record) => ReferenceGuard::count('product_types', 'category_id', $record->id),
                 'assets' => fn (Category $record) => ReferenceGuard::count('assets', 'category_id', $record->id),
                 'SAAS subscriptions' => fn (Category $record) => ReferenceGuard::count('saas_subscriptions', 'category_id', $record->id),
-                'customer PO lines' => fn (Category $record) => ReferenceGuard::count('customer_po_items', 'category_id', $record->id, false),
+                'customer PO lines' => fn (Category $record) => ReferenceGuard::countLiveCustomerPoLines('category_id', $record->id),
             ], unique: ['name' => 'categories']),
             'subcategories' => [
                 'model' => Subcategory::class,
@@ -63,11 +63,11 @@ class CatalogRegistry
                 'references' => [
                     'products' => fn (Subcategory $record) => ReferenceGuard::count('product_types', 'subcategory_id', $record->id),
                     'assets' => fn (Subcategory $record) => ReferenceGuard::count('assets', 'subcategory_id', $record->id),
-                    'customer PO lines' => fn (Subcategory $record) => ReferenceGuard::count('customer_po_items', 'subcategory_id', $record->id, false),
+                    'customer PO lines' => fn (Subcategory $record) => ReferenceGuard::countLiveCustomerPoLines('subcategory_id', $record->id),
                 ],
                 'rules' => fn (Request $request, ?Model $record) => [
-                    'category_id' => ['required', 'integer', 'exists:categories,id'],
-                    'name' => ['required', 'string', 'max:255', Rule::unique('subcategories', 'name')->where('category_id', $request->integer('category_id'))->ignore($record)],
+                    'category_id' => ['required', 'integer', Rule::exists('categories', 'id')->whereNull('deleted_at')],
+                    'name' => ['required', 'string', 'max:255', Rule::unique('subcategories', 'name')->where('category_id', $request->integer('category_id'))->whereNull('deleted_at')->ignore($record)],
                     'description' => ['nullable', 'string'],
                     'status' => ['required', Rule::in(['active', 'inactive'])],
                 ],
@@ -93,8 +93,8 @@ class CatalogRegistry
                     'assets' => fn (EquipmentModel $record) => ReferenceGuard::count('assets', 'model_id', $record->id),
                 ],
                 'rules' => fn (Request $request, ?Model $record) => [
-                    'manufacturer_id' => ['required', 'integer', 'exists:manufacturers,id'],
-                    'name' => ['required', 'string', 'max:255', Rule::unique('models', 'name')->where('manufacturer_id', $request->integer('manufacturer_id'))->ignore($record)],
+                    'manufacturer_id' => ['required', 'integer', Rule::exists('manufacturers', 'id')->whereNull('deleted_at')],
+                    'name' => ['required', 'string', 'max:255', Rule::unique('models', 'name')->where('manufacturer_id', $request->integer('manufacturer_id'))->whereNull('deleted_at')->ignore($record)],
                     'description' => ['nullable', 'string'],
                     'status' => ['required', Rule::in(['active', 'inactive'])],
                 ],
@@ -153,9 +153,9 @@ class CatalogRegistry
                     'SAAS subscriptions' => fn (Contract $record) => ReferenceGuard::count('saas_subscriptions', 'contract_id', $record->id),
                 ],
                 'rules' => fn (Request $request, ?Model $record) => [
-                    'contract_number' => ['required', 'string', 'max:255', Rule::unique('contracts', 'contract_number')->ignore($record)],
-                    'customer_id' => ['required', 'integer', 'exists:customers,id'],
-                    'project_id' => ['nullable', 'integer', 'exists:projects,id'],
+                    'contract_number' => ['required', 'string', 'max:255', Rule::unique('contracts', 'contract_number')->whereNull('deleted_at')->ignore($record)],
+                    'customer_id' => ['required', 'integer', Rule::exists('customers', 'id')->whereNull('deleted_at')],
+                    'project_id' => ['nullable', 'integer', Rule::exists('projects', 'id')->whereNull('deleted_at')],
                     'start_date' => ['nullable', 'date'],
                     'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
                     'description' => ['nullable', 'string'],
@@ -176,15 +176,15 @@ class CatalogRegistry
                 'references' => [
                     'assets' => fn (ProductType $record) => ReferenceGuard::count('assets', 'product_type_id', $record->id),
                     'SAAS subscriptions' => fn (ProductType $record) => ReferenceGuard::count('saas_subscriptions', 'product_type_id', $record->id),
-                    'customer PO lines' => fn (ProductType $record) => ReferenceGuard::count('customer_po_items', 'product_type_id', $record->id, false),
+                    'customer PO lines' => fn (ProductType $record) => ReferenceGuard::countLiveCustomerPoLines('product_type_id', $record->id),
                 ],
                 'rules' => fn (Request $request, ?Model $record) => [
                     'name' => [$record ? 'required' : 'nullable', 'string', 'max:255'],
-                    'category_id' => ['required', 'integer', 'exists:categories,id'],
-                    'subcategory_id' => ['required', 'integer', 'exists:subcategories,id'],
-                    'manufacturer_id' => ['required', 'integer', 'exists:manufacturers,id'],
+                    'category_id' => ['required', 'integer', Rule::exists('categories', 'id')->whereNull('deleted_at')],
+                    'subcategory_id' => ['required', 'integer', Rule::exists('subcategories', 'id')->whereNull('deleted_at')],
+                    'manufacturer_id' => ['required', 'integer', Rule::exists('manufacturers', 'id')->whereNull('deleted_at')],
                     'model' => ['required_without:model_id', 'nullable', 'string', 'max:255'],
-                    'model_id' => ['required_without:model', 'nullable', 'integer', 'exists:models,id'],
+                    'model_id' => ['required_without:model', 'nullable', 'integer', Rule::exists('models', 'id')->whereNull('deleted_at')],
                     'description' => ['nullable', 'string'],
                     'status' => ['required', Rule::in(['active', 'inactive'])],
                 ],
@@ -386,7 +386,7 @@ class CatalogRegistry
             'rules' => function (Request $request, ?Model $record) use ($table) {
                 return [
                     'name' => ['required', 'string', 'max:255'],
-                    'code' => ['nullable', 'string', 'max:255', Rule::unique($table, 'code')->ignore($record)],
+                    'code' => ['nullable', 'string', 'max:255', Rule::unique($table, 'code')->whereNull('deleted_at')->ignore($record)],
                     'contact_person' => ['nullable', 'string', 'max:255'],
                     'email' => ['nullable', 'email', 'max:255'],
                     'phone' => ['nullable', 'string', 'max:40'],
@@ -448,7 +448,7 @@ class CatalogRegistry
                 $resolved = $rules;
 
                 foreach ($unique as $field => $table) {
-                    $resolved[$field][] = Rule::unique($table, $field)->ignore($record);
+                    $resolved[$field][] = Rule::unique($table, $field)->whereNull('deleted_at')->ignore($record);
                 }
 
                 return $resolved;
@@ -481,21 +481,40 @@ class CatalogRegistry
             ]);
         }
 
-        $model = EquipmentModel::withTrashed()
+        $model = EquipmentModel::query()
             ->where('manufacturer_id', $manufacturerId)
             ->where('name', $name)
             ->first();
 
-        if ($model?->trashed()) {
-            $model->restore();
+        if (! $model) {
+            $model = EquipmentModel::onlyTrashed()
+                ->where('manufacturer_id', $manufacturerId)
+                ->where('name', $name)
+                ->first();
+            $model?->restore();
         }
 
         if (! $model) {
-            $model = EquipmentModel::query()->create([
-                'manufacturer_id' => $manufacturerId,
-                'name' => $name,
-                'status' => $data['status'] ?? 'active',
-            ]);
+            try {
+                $model = EquipmentModel::query()->create([
+                    'manufacturer_id' => $manufacturerId,
+                    'name' => $name,
+                    'status' => $data['status'] ?? 'active',
+                ]);
+            } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+                $model = EquipmentModel::withTrashed()
+                    ->where('manufacturer_id', $manufacturerId)
+                    ->where('name', $name)
+                    ->first();
+                if ($model?->trashed()) {
+                    $model->restore();
+                }
+                if (! $model) {
+                    throw ValidationException::withMessages([
+                        'model' => 'This brand and model already belong to another product.',
+                    ]);
+                }
+            }
         } elseif (($data['status'] ?? 'active') === 'active' && $model->status !== 'active') {
             $model->status = 'active';
             $model->save();

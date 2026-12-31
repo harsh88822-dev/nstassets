@@ -10,10 +10,12 @@ use App\Services\ActivityLogger;
 use App\Support\ReferenceGuard;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class CatalogController extends Controller
 {
@@ -72,22 +74,28 @@ class CatalogController extends Controller
 
         $actorId = $request->user()?->id;
 
-        $record = DB::transaction(function () use ($definition, $data, $actorId) {
-            if (isset($definition['creating'])) {
-                $data = $definition['creating']($data);
-            }
+        try {
+            $record = DB::transaction(function () use ($definition, $data, $actorId) {
+                if (isset($definition['creating'])) {
+                    $data = $definition['creating']($data);
+                }
 
-            /** @var Model $record */
-            $record = new $definition['model'];
-            $record->fill(collect($data)->only($record->getFillable())->all());
-            if (\Illuminate\Support\Facades\Schema::hasColumn($record->getTable(), 'created_by')) {
-                $record->setAttribute('created_by', $actorId);
-                $record->setAttribute('updated_by', $actorId);
-            }
-            $record->save();
+                /** @var Model $record */
+                $record = new $definition['model'];
+                $record->fill(collect($data)->only($record->getFillable())->all());
+                if (\Illuminate\Support\Facades\Schema::hasColumn($record->getTable(), 'created_by')) {
+                    $record->setAttribute('created_by', $actorId);
+                    $record->setAttribute('updated_by', $actorId);
+                }
+                $record->save();
 
-            return $record;
-        });
+                return $record;
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'record' => 'This record could not be saved because a matching value is already in use.',
+            ]);
+        }
 
         $record->load(array_values(array_unique([...$definition['with'], 'creator', 'updater'])));
         $created = $record->catalogArray();
