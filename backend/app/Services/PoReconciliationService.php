@@ -49,7 +49,7 @@ class PoReconciliationService
             ->selectRaw('customer_po_item_id, count(*) as total')
             ->groupBy('customer_po_item_id')
             ->pluck('total', 'customer_po_item_id');
-        $withinNstCounts = $this->withinNstCounts($po);
+        $usageCounts = $this->usageCounts($po);
 
         $usesReceipts = $receipts->isNotEmpty();
         $lines = [];
@@ -59,6 +59,7 @@ class PoReconciliationService
             $received = $itemReceipts->isNotEmpty()
                 ? $this->qty($itemReceipts->sum(fn (PoReceiptEntry $entry) => (float) $entry->received_qty))
                 : $this->qty((float) ($assetCounts[$item->id] ?? 0));
+            $usage = $usageCounts['item:'.$item->id] ?? ['spare' => 0, 'installed' => 0];
             $lines[] = $this->line(
                 $item,
                 $received,
@@ -66,7 +67,8 @@ class PoReconciliationService
                 $itemReceipts,
                 (int) ($assetCounts[$item->id] ?? 0),
                 (int) ($boundCounts[$item->id] ?? 0),
-                (int) ($withinNstCounts[$item->id] ?? 0),
+                (int) $usage['spare'],
+                (int) $usage['installed'],
             );
         }
 
@@ -78,7 +80,10 @@ class PoReconciliationService
                 ->whereNull('customer_po_item_id')
                 ->where('product_type_id', $productId)
                 ->count();
-            $lines[] = [
+            $usage = $usageCounts['extra:'.$productId] ?? ['spare' => 0, 'installed' => 0];
+            $customerQty = $this->qty((float) $usage['installed']);
+            $nstQty = $this->qty((float) $usage['spare']);
+            $extraLine = [
                 'customer_po_item_id' => null,
                 'extra' => true,
                 'item_name' => $first?->productType?->name ?? 'Additional item',
@@ -93,14 +98,16 @@ class PoReconciliationService
                 'closed_missing_qty' => 0.0,
                 'open_missing_qty' => 0.0,
                 'additional_qty' => $received,
-                'customer_qty' => 0.0,
-                'nst_qty' => $received,
+                'customer_qty' => $customerQty,
+                'nst_qty' => $nstQty,
                 'saved_assets' => $savedAssets,
                 'bound_spare_qty' => 0.0,
                 'remarks' => $extraReceipts->pluck('remarks')->filter()->implode(' · '),
-                'ownership' => 'nst',
+                'ownership' => 'customer',
                 'receipts' => $extraReceipts->map(fn (PoReceiptEntry $entry) => $this->receiptRow($entry))->values()->all(),
             ];
+            $extraLine['ownership'] = $this->ownershipLabel($extraLine);
+            $lines[] = $extraLine;
         }
 
         $poQty = $this->qty(collect($lines)->sum('po_qty'));
@@ -432,16 +439,14 @@ class PoReconciliationService
      * @param  \Illuminate\Support\Collection<int, PoReceiptEntry>  $receipts
      * @return array<string, mixed>
      */
-    private function line(CustomerPoItem $item, float $received, ?PoMissingClosure $closure, $receipts, int $savedAssets, int $boundSpares = 0, int $withinNst = 0): array
+    private function line(CustomerPoItem $item, float $received, ?PoMissingClosure $closure, $receipts, int $savedAssets, int $boundSpares = 0, int $spareAssets = 0, int $installedAssets = 0): array
     {
         $poQty = $this->qty((float) $item->qty);
         $bound = $this->qty((float) $boundSpares);
         $covered = $this->qty($received + $bound);
         $additional = $this->qty(max($received - $poQty, 0));
-        $customerCovered = $this->qty(min($received, $poQty));
-        $within = $this->qty(min((float) $withinNst, $customerCovered));
-        $customerQty = $this->qty(max($customerCovered - $within, 0));
-        $nstQty = $this->qty($additional + $bound + $within);
+        $customerQty = $this->qty((float) $installedAssets);
+        $nstQty = $this->qty($spareAssets + $bound);
         $missing = $this->qty(max($poQty - $covered, 0));
         $closed = $this->qty(min((float) ($closure?->closed_qty ?? 0), $missing));
         $openMissing = $this->qty(max($missing - $closed, 0));
@@ -475,24 +480,26 @@ class PoReconciliationService
     /**
      * @return array<int, int>
      */
-    private function withinNstCounts(CustomerPo $po): array
+    /**
+     * @return array<string, array{spare: int, installed: int}>
+     */
+    private function usageCounts(CustomerPo $po): array
     {
         $counts = [];
-        $po->loadMissing('items');
-        $limits = $po->items->mapWithKeys(fn (CustomerPoItem $item) => [$item->id => (int) floor(((float) $item->qty) + 0.00001)]);
 
         Asset::query()
             ->where('customer_po_id', $po->id)
-            ->whereNotNull('customer_po_item_id')
-            ->where(function ($query): void {
-                $query->where('usage_status', 'spare')->orWhere('ownership', 'nst');
-            })
-            ->get(['customer_po_item_id', 'po_unit_index'])
-            ->each(function (Asset $asset) use (&$counts, $limits): void {
-                $itemId = (int) $asset->customer_po_item_id;
-                $limit = (int) ($limits[$itemId] ?? 0);
-                if ($limit > 0 && (int) $asset->po_unit_index > 0 && (int) $asset->po_unit_index <= $limit) {
-                    $counts[$itemId] = ($counts[$itemId] ?? 0) + 1;
+            ->whereDoesntHave('spareBinding', fn ($query) => $query->where('customer_po_id', '!=', $po->id))
+            ->get(['customer_po_item_id', 'product_type_id', 'usage_status'])
+            ->each(function (Asset $asset) use (&$counts): void {
+                $key = $asset->customer_po_item_id
+                    ? 'item:'.$asset->customer_po_item_id
+                    : 'extra:'.$asset->product_type_id;
+                $counts[$key] ??= ['spare' => 0, 'installed' => 0];
+                if ($asset->usage_status === 'spare') {
+                    $counts[$key]['spare']++;
+                } else {
+                    $counts[$key]['installed']++;
                 }
             });
 
@@ -656,6 +663,9 @@ class PoReconciliationService
         }
         if ((float) $line['open_missing_qty'] > 0 && (float) $line['received_qty'] <= 0) {
             return 'Missing / Pending';
+        }
+        if ((float) $line['customer_qty'] <= 0 && (float) $line['received_qty'] > 0) {
+            return 'Pending serials';
         }
 
         return 'Customer Property';

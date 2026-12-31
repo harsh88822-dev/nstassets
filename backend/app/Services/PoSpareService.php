@@ -29,7 +29,7 @@ class PoSpareService
             $line = $lines->get($item->id, []);
             $remaining = (float) ($line['open_missing_qty'] ?? $line['missing_qty'] ?? 0);
             $spares = $this->spareQuery($user, $item, $po)
-                ->with(['location:id,name,city,state,address', 'project:id,name', 'productType:id,name', 'customer:id,name'])
+                ->with(['location:id,name,city,state,address', 'project:id,name', 'productType:id,name', 'customer:id,name', 'customerPo:id,po_number,purchase_order_number'])
                 ->orderBy('serial_number')
                 ->orderBy('id')
                 ->get()
@@ -46,6 +46,7 @@ class PoSpareService
                     'project' => $asset->project?->name,
                     'product' => $asset->productType?->name,
                     'customer' => $asset->customer?->name,
+                    'ordered_po' => $asset->customerPo?->displayNumber(),
                 ])
                 ->values()
                 ->all();
@@ -313,15 +314,6 @@ class PoSpareService
     private function ownershipAfterMark(Asset $asset, CustomerPo $po, string $status, ?PoSpareBinding $binding): string
     {
         if ($status === 'spare' || $binding) {
-            return 'nst';
-        }
-        if (! $asset->customer_po_item_id) {
-            return 'nst';
-        }
-
-        $item = $po->items->firstWhere('id', $asset->customer_po_item_id);
-        $ordered = $item ? (int) floor(((float) $item->qty) + 0.00001) : 0;
-        if ($ordered > 0 && (int) $asset->po_unit_index > $ordered) {
             return 'nst';
         }
 

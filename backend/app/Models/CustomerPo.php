@@ -64,6 +64,11 @@ class CustomerPo extends Model
         return $this->hasMany(CustomerPoItem::class)->orderBy('sort_order')->orderBy('id');
     }
 
+    public function displayNumber(): string
+    {
+        return $this->purchase_order_number ?: $this->po_number;
+    }
+
     /**
      * @param  Builder<CustomerPo>  $query
      * @return Builder<CustomerPo>

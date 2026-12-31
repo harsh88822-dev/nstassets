@@ -71,6 +71,9 @@ class PoSpareUsageTest extends TestCase
         $available = $this->getJson('/api/v1/po-assets/'.$secondPo['id'].'/spares')->assertOk()->json('data.0');
         $this->assertSame(1, $available['spare_count']);
         $this->assertSame('SN-C', $available['spares'][0]['serial_number']);
+        $this->assertSame('India', $available['spares'][0]['location']);
+        $this->assertSame('Alpha', $available['spares'][0]['project']);
+        $this->assertSame('PO-SPARE-1', $available['spares'][0]['ordered_po']);
 
         $this->postJson('/api/v1/po-assets/'.$secondPo['id'].'/receipts', [
             'customer_po_item_id' => $secondItem,
@@ -92,13 +95,24 @@ class PoSpareUsageTest extends TestCase
         $this->assertSame('installed', Asset::query()->where('serial_number', 'SN-C')->value('usage_status'));
         $this->assertSame($secondPo['project_id'], Asset::query()->where('serial_number', 'SN-C')->value('project_id'));
         $this->assertSame(0, $this->getJson('/api/v1/dashboard')->json('spare'));
-        $this->assertTrue(collect($bound['sheet']['rows'])->contains(fn (array $row) => ($row['serial_number'] ?? null) === 'SN-C' && $row['bound_spare'] === true));
+        $boundRow = collect($bound['sheet']['rows'])->first(fn (array $row) => ($row['serial_number'] ?? null) === 'SN-C' && $row['bound_spare'] === true);
+        $this->assertNotNull($boundRow);
+        $this->assertSame('PO-SPARE-1', $boundRow['origin_po_number']);
+        $this->assertSame('PO-SPARE-2', $boundRow['connected_po_number']);
         $this->assertCount(1, collect($bound['sheet']['rows'])->where('bound_spare', false));
-        $this->assertEquals(1, $bound['reconciliation']['summary']['customer_owned']);
+        $this->assertEquals(0, $bound['reconciliation']['summary']['customer_owned']);
         $this->assertEquals(1, $bound['reconciliation']['summary']['nst_owned']);
+
+        $tracked = $this->getJson('/api/v1/assets/'.$assets[2]->id)->assertOk()->json('data');
+        $this->assertSame('PO-SPARE-1', $tracked['ordered_po']['name']);
+        $this->assertSame('PO-SPARE-2', $tracked['connected_po']['name']);
+        $this->assertSame($assets[2]->id, collect($this->getJson('/api/v1/assets?search=PO-SPARE-2')->assertOk()->json('data'))->firstWhere('id', $assets[2]->id)['id'] ?? null);
 
         $origin = $this->getJson('/api/v1/po-assets/'.$firstPo['id'])->assertOk()->json('data.rows.2');
         $this->assertTrue($origin['bound_away']);
+        $this->assertSame('PO-SPARE-1', $origin['origin_po_number']);
+        $this->assertSame('PO-SPARE-2', $origin['connected_po_number']);
+        $this->assertSame('PO-SPARE-2', $origin['bound_po_number']);
 
         $this->putJson('/api/v1/po-assets/'.$secondPo['id'].'/usage', [
             'rows' => [['asset_id' => $assets[2]->id, 'usage_status' => 'installed']],
@@ -162,7 +176,7 @@ class PoSpareUsageTest extends TestCase
         $this->assertEquals(2, $bound['reconciliation']['summary']['bound_spare_qty']);
         $this->assertEquals(0, $bound['reconciliation']['summary']['missing_qty']);
         $this->assertEquals(0, $bound['reconciliation']['summary']['additional_qty']);
-        $this->assertEquals(2, $bound['reconciliation']['summary']['customer_owned']);
+        $this->assertEquals(0, $bound['reconciliation']['summary']['customer_owned']);
         $this->assertEquals(2, $bound['reconciliation']['summary']['nst_owned']);
         $this->assertEquals(4, $this->getJson('/api/v1/customer-pos/'.$newPo['id'])->json('data.items.0.qty'));
 
@@ -299,7 +313,7 @@ class PoSpareUsageTest extends TestCase
         $this->assertEquals(2, $sheet['reconciliation']['summary']['received_qty']);
         $this->assertEquals(0, $sheet['reconciliation']['summary']['bound_spare_qty']);
         $this->assertEquals(0, $sheet['reconciliation']['summary']['missing_qty']);
-        $this->assertEquals(2, $sheet['reconciliation']['summary']['customer_owned']);
+        $this->assertEquals(0, $sheet['reconciliation']['summary']['customer_owned']);
         $this->assertEquals(0, $sheet['reconciliation']['summary']['nst_owned']);
         $this->assertSame('spare', $spare->fresh()->usage_status);
         $this->assertSame('nst', $spare->fresh()->ownership);
@@ -307,7 +321,7 @@ class PoSpareUsageTest extends TestCase
         $this->assertNull(PoSpareBinding::query()->where('asset_id', $spare->id)->first());
     }
 
-    public function test_additional_nst_serial_stays_nst_when_marked_installed(): void
+    public function test_additional_serial_becomes_nst_only_after_it_is_marked_spare(): void
     {
         $this->signIn($this->userWithRole('admin'));
         $location = Location::query()->create(['type' => 'country', 'name' => 'India', 'status' => 'active']);
@@ -326,18 +340,27 @@ class PoSpareUsageTest extends TestCase
         ])->assertCreated();
 
         $extra = Asset::query()->where('serial_number', 'SN-EXTRA-OWN-2')->firstOrFail();
-        $this->assertSame('nst', $extra->ownership);
+        $this->assertSame('installed', $extra->usage_status);
+        $this->assertSame('customer', $extra->ownership);
+        $this->assertEquals(2, $this->getJson('/api/v1/po-assets/'.$po['id'].'/reconciliation')->json('data.summary.customer_owned'));
+        $this->assertEquals(0, $this->getJson('/api/v1/po-assets/'.$po['id'].'/reconciliation')->json('data.summary.nst_owned'));
+
         $this->putJson('/api/v1/po-assets/'.$po['id'].'/usage', [
             'rows' => [['asset_id' => $extra->id, 'usage_status' => 'spare']],
         ])->assertOk();
+        $this->assertSame('spare', $extra->fresh()->usage_status);
+        $this->assertSame('nst', $extra->fresh()->ownership);
+        $this->assertEquals(1, $this->getJson('/api/v1/po-assets/'.$po['id'].'/reconciliation')->json('data.summary.customer_owned'));
+        $this->assertEquals(1, $this->getJson('/api/v1/po-assets/'.$po['id'].'/reconciliation')->json('data.summary.nst_owned'));
+
         $this->putJson('/api/v1/po-assets/'.$po['id'].'/usage', [
             'rows' => [['asset_id' => $extra->id, 'usage_status' => 'installed']],
         ])->assertOk();
 
         $this->assertSame('installed', $extra->fresh()->usage_status);
-        $this->assertSame('nst', $extra->fresh()->ownership);
-        $this->assertEquals(1, $this->getJson('/api/v1/po-assets/'.$po['id'].'/reconciliation')->json('data.summary.customer_owned'));
-        $this->assertEquals(1, $this->getJson('/api/v1/po-assets/'.$po['id'].'/reconciliation')->json('data.summary.nst_owned'));
+        $this->assertSame('customer', $extra->fresh()->ownership);
+        $this->assertEquals(2, $this->getJson('/api/v1/po-assets/'.$po['id'].'/reconciliation')->json('data.summary.customer_owned'));
+        $this->assertEquals(0, $this->getJson('/api/v1/po-assets/'.$po['id'].'/reconciliation')->json('data.summary.nst_owned'));
     }
 
     public function test_unbinding_a_spare_restores_its_original_location_project_and_customer(): void

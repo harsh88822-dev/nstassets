@@ -54,7 +54,7 @@ class PoReconciliationTest extends TestCase
         $this->assertEquals(13, $summary['lines'][0]['received_qty']);
         $this->assertEquals(2, $summary['lines'][0]['missing_qty']);
         $this->assertEquals(0, $summary['lines'][0]['additional_qty']);
-        $this->assertEquals(13, $summary['summary']['customer_owned']);
+        $this->assertEquals(0, $summary['summary']['customer_owned']);
         $this->assertEquals(0, $summary['summary']['nst_owned']);
         $this->assertEquals(15, CustomerPoItem::query()->findOrFail($item)->qty);
 
@@ -134,15 +134,16 @@ class PoReconciliationTest extends TestCase
         $this->assertEquals(18, $summary['lines'][0]['received_qty']);
         $this->assertEquals(0, $summary['lines'][0]['missing_qty']);
         $this->assertEquals(3, $summary['lines'][0]['additional_qty']);
-        $this->assertEquals(15, $summary['summary']['customer_owned']);
-        $this->assertEquals(3, $summary['summary']['nst_owned']);
+        $this->assertEquals(0, $summary['summary']['customer_owned']);
+        $this->assertEquals(0, $summary['summary']['nst_owned']);
         $this->assertEquals(15, $this->getJson('/api/v1/customer-pos/'.$po['id'])->json('data.items.0.qty'));
         $this->assertEquals(1500, (float) $this->getJson('/api/v1/customer-pos/'.$po['id'])->json('data.total_price'));
 
         $sheet = $this->getJson('/api/v1/po-assets/'.$po['id'])->assertOk()->json('data');
         $this->assertCount(18, $sheet['rows']);
-        $this->assertSame('customer', $sheet['rows'][14]['ownership']);
-        $this->assertSame('nst', $sheet['rows'][15]['ownership']);
+        $this->assertNull($sheet['rows'][14]['ownership']);
+        $this->assertNull($sheet['rows'][15]['ownership']);
+        $this->assertNull($sheet['rows'][15]['usage_status']);
 
         $this->postJson('/api/v1/po-assets/'.$po['id'], [
             'rows' => [[
@@ -156,10 +157,8 @@ class PoReconciliationTest extends TestCase
             ]],
         ])->assertCreated()->assertJsonPath('data.created', 1);
 
-        $this->assertSame('nst', Asset::query()->where('serial_number', 'SN-NST-16')->value('ownership'));
-        $this->getJson('/api/v1/assets?ownership=nst')
-            ->assertOk()
-            ->assertJsonPath('data.0.ownership', 'nst');
+        $this->assertSame('customer', Asset::query()->where('serial_number', 'SN-NST-16')->value('ownership'));
+        $this->assertSame('installed', Asset::query()->where('serial_number', 'SN-NST-16')->value('usage_status'));
         $this->assertEquals(15, CustomerPoItem::query()->findOrFail($item)->qty);
         $this->assertEquals(15, $this->getJson('/api/v1/customer-pos/'.$po['id'])->json('data.items.0.qty'));
     }
@@ -253,9 +252,9 @@ class PoReconciliationTest extends TestCase
         $this->assertNotNull($extraLine);
         $this->assertEquals(0, $extraLine['po_qty']);
         $this->assertEquals(4, $extraLine['additional_qty']);
-        $this->assertEquals(4, $extraLine['nst_qty']);
-        $this->assertSame('nst', $extraLine['ownership']);
-        $this->assertEquals(4, $summary['summary']['nst_owned']);
+        $this->assertEquals(0, $extraLine['nst_qty']);
+        $this->assertSame('Pending serials', $extraLine['ownership']);
+        $this->assertEquals(0, $summary['summary']['nst_owned']);
     }
 
     public function test_received_quantity_cannot_fall_below_saved_assets(): void
@@ -308,16 +307,16 @@ class PoReconciliationTest extends TestCase
             ->assertJsonPath('reconciliation.po_qty', 15)
             ->assertJsonPath('reconciliation.received_qty', 18)
             ->assertJsonPath('reconciliation.additional_qty', 3)
-            ->assertJsonPath('reconciliation.customer_owned', 15)
-            ->assertJsonPath('reconciliation.nst_owned', 3);
+            ->assertJsonPath('reconciliation.customer_owned', 0)
+            ->assertJsonPath('reconciliation.nst_owned', 0);
 
-        $report = $this->getJson('/api/v1/reports/po-reconciliation?customer_po_id='.$po['id'].'&reconciliation_status=over_received&ownership=nst')
+        $report = $this->getJson('/api/v1/reports/po-reconciliation?customer_po_id='.$po['id'].'&reconciliation_status=over_received')
             ->assertOk()
             ->json('data');
         $this->assertSame('po-reconciliation', $report['meta']['key'] ?? $report['meta']['type'] ?? 'po-reconciliation');
         $this->assertCount(1, $report['rows']);
         $this->assertEquals(3, $report['summary']['additional_qty']);
-        $this->assertSame('Customer and NST', $report['rows'][0]['ownership']);
+        $this->assertSame('Pending serials', $report['rows'][0]['ownership']);
     }
 
     public function test_viewer_cannot_change_receipts(): void

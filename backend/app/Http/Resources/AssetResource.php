@@ -27,6 +27,8 @@ class AssetResource extends JsonResource
             'customer_id' => $this->customer_id,
             'ownership' => $this->ownership,
             'usage_status' => $this->usage_status,
+            'ordered_po' => $this->poLabel($this->customerPo),
+            'connected_po' => $this->poLabel($this->spareBinding?->customerPo),
             'contract_id' => $this->contract_id,
             'assigned_to' => $this->assigned_to,
             'asset_status_id' => $this->asset_status_id,
@@ -108,6 +110,21 @@ class AssetResource extends JsonResource
         return [
             'id' => $related->id,
             'name' => $related instanceof \App\Models\Location ? $related->displayLabel() : $related->name,
+        ];
+    }
+
+    /**
+     * @return array{id: int, name: string}|null
+     */
+    private function poLabel(mixed $po): ?array
+    {
+        if (! $po) {
+            return null;
+        }
+
+        return [
+            'id' => $po->id,
+            'name' => $po->displayNumber(),
         ];
     }
 }

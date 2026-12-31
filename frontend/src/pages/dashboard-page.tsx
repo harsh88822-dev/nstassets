@@ -146,10 +146,14 @@ export function DashboardPage() {
               <p className="text-sm text-muted">Total units</p>
               <p className="mt-2 text-3xl font-semibold text-ink tabular-nums">{data.total.toLocaleString()}</p>
             </article>
-            <article className="rounded-xl border border-line bg-card px-4 py-4">
+            <Link
+              to="/assets?usage=spare"
+              className="rounded-xl border border-line bg-card px-4 py-4 transition hover:border-ink/20"
+            >
               <p className="text-sm text-muted">NST spare</p>
               <p className="mt-2 text-3xl font-semibold text-ink tabular-nums">{(data.spare ?? 0).toLocaleString()}</p>
-            </article>
+              <p className="mt-2 text-xs font-medium text-ink/70">View spare locations →</p>
+            </Link>
             {data.statuses.map((status) => (
               <article key={status.name} className="rounded-xl border border-line bg-card px-4 py-4">
                 <p className="text-sm text-muted">{status.name}</p>

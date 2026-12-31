@@ -227,7 +227,8 @@ class PoAssetEntryTest extends TestCase
         $this->assertCount(2, $extraRows);
         $this->assertNull($extraRows[0]['customer_po_item_id']);
         $this->assertSame('extra.'.$extra->id.'.1', $extraRows[0]['row_key']);
-        $this->assertSame('nst', $extraRows[0]['ownership']);
+        $this->assertNull($extraRows[0]['ownership']);
+        $this->assertNull($extraRows[0]['usage_status']);
         $this->assertStringContainsString('Switch', $extraRows[0]['product']);
         $this->assertFalse($extraRows[0]['saved']);
 
@@ -266,7 +267,8 @@ class PoAssetEntryTest extends TestCase
         $this->assertSame($po['id'], $asset->customer_po_id);
         $this->assertNull($asset->customer_po_item_id);
         $this->assertSame($extra->id, $asset->product_type_id);
-        $this->assertSame('nst', $asset->ownership);
+        $this->assertSame('customer', $asset->ownership);
+        $this->assertSame('installed', $asset->usage_status);
         $this->assertEquals(2, $this->getJson('/api/v1/customer-pos/'.$po['id'])->json('data.items.0.qty'));
 
         $receiptId = collect($this->getJson('/api/v1/po-assets/'.$po['id'].'/reconciliation')->json('data.lines'))

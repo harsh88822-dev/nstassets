@@ -27,6 +27,8 @@ type AssetDetail = {
   customer_id: number | null
   ownership?: string | null
   usage_status?: string | null
+  ordered_po?: Option | null
+  connected_po?: Option | null
   contract_id: number | null
   assigned_to: number | null
   asset_status_id: number
@@ -423,6 +425,8 @@ export function AssetFormPage() {
                   { label: 'Asset ID', value: record.asset_code },
                   { label: 'Ownership', value: <OwnershipPill ownership={record.ownership} /> },
                   { label: 'Usage', value: record.usage_status === 'spare' ? 'Spare' : record.usage_status === 'installed' || record.usage_status === 'pending' ? 'Installed' : '—' },
+                  { label: 'Ordered on PO', value: record.ordered_po?.name },
+                  { label: 'Connected to PO', value: record.connected_po?.name },
                   { label: 'Status', value: record.status?.name },
                   { label: 'Description', value: record.description },
                   { label: 'Remarks', value: record.remarks },

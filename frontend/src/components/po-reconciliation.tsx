@@ -73,7 +73,9 @@ function OwnershipBadge({ line }: { line: ReconciliationLine }) {
       ? 'NST Property'
       : line.open_missing_qty > 0 && line.received_qty <= 0
         ? 'Missing / Pending'
-        : 'Customer Property'
+        : line.customer_qty <= 0 && line.received_qty > 0
+          ? 'Pending serials'
+          : 'Customer Property'
   const tone = label === 'NST Property'
     ? 'bg-[#8a5a12]/10 text-[#8a5a12]'
     : label === 'Missing / Pending'

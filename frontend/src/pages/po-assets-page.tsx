@@ -17,6 +17,10 @@ type ProductOption = Option & {
   model?: Option | null
 }
 
+function isNstUnit(row?: Pick<EntryRow, 'bound_spare' | 'usage_status'> | null): boolean {
+  return Boolean(row?.bound_spare || row?.usage_status === 'spare')
+}
+
 function partCodeLabel(product: ProductOption): string {
   const code = product.model?.name?.trim() || product.name
   const extras = [product.manufacturer?.name, product.name && product.name !== code ? product.name : null].filter(Boolean)
@@ -44,6 +48,8 @@ type EntryRow = {
   bound_spare?: boolean
   bound_away?: boolean
   bound_po_number?: string | null
+  origin_po_number?: string | null
+  connected_po_number?: string | null
   row_key?: string
   active_passive: string | null
   location_id: number | null
@@ -94,6 +100,7 @@ type SpareOption = {
   project?: string | null
   product?: string | null
   customer?: string | null
+  ordered_po?: string | null
 }
 
 type NstDetail = {
@@ -150,6 +157,16 @@ function usageLabel(status: string | null | undefined, boundAway?: boolean, boun
   if (status === 'spare') return 'Spare'
   if (status === 'installed' || status === 'pending') return 'Installed'
   return '—'
+}
+
+function poTrackLabel(row?: Pick<EntryRow, 'origin_po_number' | 'connected_po_number' | 'bound_spare' | 'bound_away'> | null): string | null {
+  if (!row?.origin_po_number && !row?.connected_po_number) return null
+  if (row.bound_spare || row.bound_away) {
+    const ordered = row.origin_po_number ? `Ordered on ${row.origin_po_number}` : null
+    const connected = row.connected_po_number ? `Connected to ${row.connected_po_number}` : null
+    return [ordered, connected].filter(Boolean).join(' · ')
+  }
+  return row.origin_po_number ? `Ordered on ${row.origin_po_number}` : null
 }
 
 function toDraft(row: EntryRow): DraftRow {
@@ -581,7 +598,7 @@ export function PoAssetsPage() {
     const items: NstDetail[] = []
     const seen = new Set<string>()
     sheet?.rows.forEach((row) => {
-      if (row.ownership !== 'nst') return
+      if (!isNstUnit(row)) return
       const key = row.asset_id ? `asset-${row.asset_id}` : rowKey(row)
       if (seen.has(key)) return
       seen.add(key)
@@ -597,7 +614,7 @@ export function PoAssetsPage() {
         project: sheet.project?.name ?? null,
         product: row.product,
         customer: sheet.end_customer?.name ?? null,
-        usage: usageLabel(row.usage_status, row.bound_away, row.bound_po_number),
+        usage: [usageLabel(row.usage_status, row.bound_away, row.bound_po_number), poTrackLabel(row)].filter(Boolean).join(' · '),
       })
     })
     spareGroups.forEach((group) => {
@@ -632,7 +649,7 @@ export function PoAssetsPage() {
       <header className="mb-3">
         <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Incoming Assets</h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-          Select a project and PO number. After received quantity is recorded, data entry lists only those received units. Remaining PO quantity can be filled from NST spare of the same part code. The submitted PO quantity stays unchanged. Enter the serial number. MAC address and warranty dates are optional. Saved serials are installed unless you mark them Spare. Work is saved as a draft if you stop or leave.
+          Select a project and PO number. After received quantity is recorded, data entry lists only those received units. Remaining PO quantity can be filled from NST spare of the same part code. The submitted PO quantity stays unchanged. Enter every serial first. After save, inspect each serial and click Spare only for a unit that stays with NST. MAC address and warranty dates are optional. Work is saved as a draft if you stop or leave.
         </p>
       </header>
 
@@ -721,29 +738,61 @@ export function PoAssetsPage() {
             <div className="space-y-3 rounded-xl border border-line bg-card p-4">
               <div>
                 <p className="text-sm font-medium text-ink">Fill remaining PO quantity from NST spare</p>
-                <p className="mt-1 text-sm text-muted">Use spare serials only for the quantity still missing on this PO. Received units stay on the data-entry rows below.</p>
+                <p className="mt-1 text-sm text-muted">Use spare serials only for the quantity still missing on this PO. Each spare shows the location where it is available, so you can track it or deliver it to the customer. Received units stay on the data-entry rows below.</p>
               </div>
               {spareFillGroups.map((group) => {
                 const line = sheet.reconciliation?.lines.find((item) => item.customer_po_item_id === group.customer_po_item_id)
                 const remaining = group.remaining_qty ?? remainingByItem.get(`item:${group.customer_po_item_id}`) ?? 0
+                const selectedId = spareChoice[group.customer_po_item_id] ?? ''
                 return (
-                  <div key={group.customer_po_item_id} className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                    <div className="min-w-64 flex-1">
-                      <p className="mb-1 text-sm text-ink">{line?.model || line?.item_name || 'Part code'} · {remaining} still needed · {group.spare_count} NST spare available</p>
-                      <ComboBox
-                        id={`spare-${group.customer_po_item_id}`}
-                        value={spareChoice[group.customer_po_item_id] ?? ''}
-                        options={group.spares.map((spare) => ({
-                          id: spare.id,
-                          name: `${spare.serial_number || spare.asset_code}${spare.location ? ` · ${spare.location}` : ''}`,
-                        }))}
-                        placeholder="Select a spare serial"
-                        onChange={(value) => setSpareChoice((current) => ({ ...current, [group.customer_po_item_id]: value }))}
-                      />
+                  <div key={group.customer_po_item_id} className="space-y-3 rounded-lg border border-line p-3">
+                    <p className="text-sm text-ink">{line?.model || line?.item_name || 'Part code'} · {remaining} still needed · {group.spare_count} NST spare available</p>
+                    <div className="overflow-x-auto rounded-lg border border-line">
+                      <table className="min-w-[680px] w-full text-left text-sm">
+                        <thead className="bg-paper text-xs uppercase tracking-wide text-muted">
+                          <tr>
+                            <th className="px-2 py-2 font-medium">Serial</th>
+                            <th className="px-2 py-2 font-medium">Location</th>
+                            <th className="px-2 py-2 font-medium">Project</th>
+                            <th className="px-2 py-2 font-medium">Ordered on</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {group.spares.map((spare) => {
+                            const selected = selectedId === String(spare.id)
+                            return (
+                              <tr
+                                key={spare.id}
+                                className={`cursor-pointer border-t border-line ${selected ? nstRowClass : ''}`}
+                                onClick={() => setSpareChoice((current) => ({ ...current, [group.customer_po_item_id]: String(spare.id) }))}
+                              >
+                                <td className="px-2 py-2 text-ink">{spare.serial_number || spare.asset_code}</td>
+                                <td className="px-2 py-2 text-ink">{spare.location || '—'}</td>
+                                <td className="px-2 py-2 text-ink">{spare.project || '—'}</td>
+                                <td className="px-2 py-2 text-ink">{spare.ordered_po || '—'}</td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
                     </div>
-                    <Button type="button" variant="secondary" disabled={binding || !spareChoice[group.customer_po_item_id]} onClick={() => void bindSpare(group.customer_po_item_id)}>
-                      Bind spare
-                    </Button>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                      <div className="min-w-64 flex-1">
+                        <ComboBox
+                          id={`spare-${group.customer_po_item_id}`}
+                          value={selectedId}
+                          options={group.spares.map((spare) => ({
+                            id: spare.id,
+                            name: `${spare.serial_number || spare.asset_code}${spare.location ? ` · ${spare.location}` : ''}${spare.ordered_po ? ` · ${spare.ordered_po}` : ''}`,
+                          }))}
+                          placeholder="Select a spare serial"
+                          onChange={(value) => setSpareChoice((current) => ({ ...current, [group.customer_po_item_id]: value }))}
+                        />
+                      </div>
+                      <Button type="button" variant="secondary" disabled={binding || !selectedId} onClick={() => void bindSpare(group.customer_po_item_id)}>
+                        Bind spare
+                      </Button>
+                    </div>
                   </div>
                 )
               })}
@@ -761,7 +810,7 @@ export function PoAssetsPage() {
               </div>
             </div>
           )}
-          <Note>Save every received serial first. Saved serials are installed. Click Spare only for a serial that stays with NST. Spare serials can be bound to a later PO for the same part code.</Note>
+          <Note>Save every received serial first. Additional quantity stays additional until you inspect each saved serial. Click Spare only for a serial that stays with NST. The NST Property tag appears after that Spare mark. Spare serials can be bound to a later PO for the same part code. Each available spare shows its current location.</Note>
           <div className="overflow-x-auto rounded-xl border border-line bg-card">
             <table className="min-w-[980px] w-full text-left text-sm">
               <thead className="bg-paper text-xs uppercase tracking-wide text-muted">
@@ -800,16 +849,16 @@ export function PoAssetsPage() {
                             ? ` · ${remainingByItem.get(itemKey)} still needed`
                             : ''}
                           {(unitsByItem.get(itemKey) ?? 0) > (poQtyByItem.get(itemKey) ?? 0)
-                            ? ` · ${(unitsByItem.get(itemKey) ?? 0) - (poQtyByItem.get(itemKey) ?? 0)} additional NST units`
+                            ? ` · ${(unitsByItem.get(itemKey) ?? 0) - (poQtyByItem.get(itemKey) ?? 0)} additional units`
                             : ''}
                           </div>
                         </td>
                       </tr>
                     )}
-                    <tr className={`border-t border-line align-top ${source?.ownership === 'nst' ? nstRowClass : ''}`}>
+                    <tr className={`border-t border-line align-top ${isNstUnit(source) ? nstRowClass : ''}`}>
                       <td className="px-2 py-2 text-muted">
                         {source?.bound_spare ? 'Spare' : row.unit_index}
-                        {source?.ownership === 'nst' ? (
+                        {isNstUnit(source) ? (
                           <button type="button" className="mt-1 block" onClick={() => setNstOpen(true)}>
                             <OwnershipPill ownership="nst" />
                           </button>
@@ -852,6 +901,9 @@ export function PoAssetsPage() {
                         {row.saved && source?.asset_id && !source.bound_away ? (
                           <div className="flex flex-col gap-1">
                             <span className="text-xs text-muted">{usageLabel(source.usage_status)}</span>
+                            {poTrackLabel(source) && (source.bound_spare || source.bound_away) ? (
+                              <span className="text-xs text-ink">{poTrackLabel(source)}</span>
+                            ) : null}
                             <div className="flex flex-wrap gap-1">
                               {source.usage_status === 'spare' ? (
                                 <Button type="button" size="sm" variant="secondary" disabled={marking === source.asset_id} onClick={() => void markUsage(source.asset_id!, 'installed')}>Installed</Button>
@@ -864,7 +916,12 @@ export function PoAssetsPage() {
                             </div>
                           </div>
                         ) : (
-                          <span className="text-xs text-muted">{usageLabel(source?.usage_status, source?.bound_away, source?.bound_po_number)}</span>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-xs text-muted">{usageLabel(source?.usage_status, source?.bound_away, source?.bound_po_number)}</span>
+                            {poTrackLabel(source) && source?.bound_away ? (
+                              <span className="text-xs text-ink">{poTrackLabel(source)}</span>
+                            ) : null}
+                          </div>
                         )}
                       </td>
                     </tr>

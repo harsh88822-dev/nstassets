@@ -39,7 +39,13 @@ class AssetController extends Controller
                             ->orWhere('product_number', 'like', $term);
                     })
                     ->orWhereHas('location', fn (Builder $location) => $location->where('name', 'like', $term))
-                    ->orWhereHas('project', fn (Builder $project) => $project->where('name', 'like', $term)->orWhere('code', 'like', $term));
+                    ->orWhereHas('project', fn (Builder $project) => $project->where('name', 'like', $term)->orWhere('code', 'like', $term))
+                    ->orWhereHas('customerPo', function (Builder $po) use ($term) {
+                        $po->where('purchase_order_number', 'like', $term)->orWhere('po_number', 'like', $term);
+                    })
+                    ->orWhereHas('spareBinding.customerPo', function (Builder $po) use ($term) {
+                        $po->where('purchase_order_number', 'like', $term)->orWhere('po_number', 'like', $term);
+                    });
             });
         }
 
@@ -226,6 +232,8 @@ class AssetController extends Controller
             'assignedUser',
             'creator',
             'updater',
+            'customerPo',
+            'spareBinding.customerPo',
         ];
     }
 }

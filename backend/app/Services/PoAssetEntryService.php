@@ -63,19 +63,18 @@ class PoAssetEntryService
         );
         $saved = Asset::query()
             ->where('customer_po_id', $po->id)
-            ->with('spareBinding.customerPo')
+            ->with(['spareBinding.customerPo', 'customerPo'])
             ->get()
             ->keyBy(fn (Asset $asset) => $this->savedKey($asset));
         $bound = PoSpareBinding::query()
             ->where('customer_po_id', $po->id)
-            ->with(['asset.spareBinding'])
+            ->with(['asset.spareBinding.customerPo', 'asset.customerPo'])
             ->orderBy('id')
             ->get()
             ->groupBy('customer_po_item_id');
 
         $rows = [];
         foreach ($po->items as $item) {
-            $ordered = $this->unitCount($item);
             $units = $this->entryUnits($po, $item);
             for ($index = 1; $index <= $units; $index++) {
                 $key = $item->id.':'.$index;
@@ -90,11 +89,13 @@ class PoAssetEntryService
                     'subcategory' => $item->subcategory?->name,
                     'product' => $this->productName($item),
                     'product_type_id' => $item->product_type_id,
-                    'ownership' => $asset?->ownership ?: ($index <= $ordered ? 'customer' : 'nst'),
+                    'ownership' => $asset?->ownership,
                     'usage_status' => $asset?->usage_status,
                     'bound_spare' => false,
                     'bound_away' => (bool) $away,
-                    'bound_po_number' => $away ? ($asset->spareBinding->customerPo?->purchase_order_number ?: $asset->spareBinding->customerPo?->po_number) : null,
+                    'bound_po_number' => $away ? $asset->spareBinding->customerPo?->displayNumber() : null,
+                    'origin_po_number' => $asset?->customerPo?->displayNumber(),
+                    'connected_po_number' => $away ? $asset->spareBinding->customerPo?->displayNumber() : null,
                     'active_passive' => $asset?->active_passive ?: ($item->active_passive ?: ($draftRow['active_passive'] ?? null)),
                     'active_passive_locked' => filled($item->active_passive) || $asset !== null,
                     'location_id' => $asset?->location_id ?? ($draftRow['location_id'] ?? null),
@@ -126,6 +127,8 @@ class PoAssetEntryService
                     'bound_spare' => true,
                     'bound_away' => false,
                     'bound_po_number' => null,
+                    'origin_po_number' => $asset->customerPo?->displayNumber(),
+                    'connected_po_number' => $po->displayNumber(),
                     'active_passive' => $asset->active_passive,
                     'active_passive_locked' => true,
                     'location_id' => $asset->location_id,
@@ -159,11 +162,13 @@ class PoAssetEntryService
                     'subcategory' => $product->subcategory?->name,
                     'product' => $this->productLabel($product),
                     'product_type_id' => $productId,
-                    'ownership' => $asset?->ownership ?: 'nst',
+                    'ownership' => $asset?->ownership,
                     'usage_status' => $asset?->usage_status,
                     'bound_spare' => false,
                     'bound_away' => (bool) $away,
-                    'bound_po_number' => $away ? ($asset->spareBinding->customerPo?->purchase_order_number ?: $asset->spareBinding->customerPo?->po_number) : null,
+                    'bound_po_number' => $away ? $asset->spareBinding->customerPo?->displayNumber() : null,
+                    'origin_po_number' => $asset?->customerPo?->displayNumber(),
+                    'connected_po_number' => $away ? $asset->spareBinding->customerPo?->displayNumber() : null,
                     'active_passive' => $asset?->active_passive ?: ($draftRow['active_passive'] ?? 'active'),
                     'active_passive_locked' => $asset !== null,
                     'location_id' => $asset?->location_id ?? ($draftRow['location_id'] ?? null),
@@ -277,7 +282,7 @@ class PoAssetEntryService
                 'customer_po_id' => $po->id,
                 'customer_po_item_id' => $item?->id,
                 'po_unit_index' => $row['unit_index'],
-                'ownership' => $item && $row['unit_index'] <= $this->unitCount($item) ? 'customer' : 'nst',
+                'ownership' => 'customer',
                 'usage_status' => 'installed',
             ])->save();
             $created++;

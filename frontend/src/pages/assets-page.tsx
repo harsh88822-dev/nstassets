@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { inactiveRowClass, isInactiveValue, nstRowClass, OwnershipPill, RecordList, RowActions, rmaRowClass, StatusPill } from '@/components/record-list'
-import { Button, ButtonLink, Note } from '@/components/ui'
+import { Button, ButtonLink, ComboBox, Note } from '@/components/ui'
 import { ApiError, api, apiUrl, ensureCsrf } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { formatDate } from '@/lib/utils'
@@ -15,6 +16,8 @@ type AssetRow = {
   product_number: string | null
   ownership?: string | null
   usage_status?: string | null
+  ordered_po?: Option | null
+  connected_po?: Option | null
   serial_number: string | null
   location: Option | null
   status: Option | null
@@ -67,6 +70,8 @@ async function downloadTemplate() {
 export function AssetsPage() {
   const { can } = useAuth()
   const fileRef = useRef<HTMLInputElement>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const usage = searchParams.get('usage') === 'spare' || searchParams.get('usage') === 'installed' ? searchParams.get('usage')! : ''
   const [page, setPage] = useState(1)
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<Page | null>(null)
@@ -77,6 +82,7 @@ export function AssetsPage() {
   useEffect(() => {
     const params = new URLSearchParams({ page: String(page) })
     if (query.trim()) params.set('search', query.trim())
+    if (usage) params.set('usage_status', usage)
     let cancelled = false
     setResult(null)
     api<Page>(`/api/v1/assets?${params.toString()}`)
@@ -89,7 +95,7 @@ export function AssetsPage() {
     return () => {
       cancelled = true
     }
-  }, [page, query, reloadKey])
+  }, [page, query, reloadKey, usage])
 
   async function remove(id: number) {
     try {
@@ -190,6 +196,25 @@ export function AssetsPage() {
         </div>
       )}
 
+      <div className="mt-3 max-w-xs">
+        <ComboBox
+          id="asset-usage"
+          value={usage}
+          options={[
+            { id: 'spare', name: 'Spare' },
+            { id: 'installed', name: 'Installed' },
+          ]}
+          placeholder="All usage"
+          onChange={(value) => {
+            setPage(1)
+            const next = new URLSearchParams(searchParams)
+            if (value === 'spare' || value === 'installed') next.set('usage', value)
+            else next.delete('usage')
+            setSearchParams(next, { replace: true })
+          }}
+        />
+      </div>
+
       <div className="mt-2">
         <RecordList
           hideHeader
@@ -200,8 +225,8 @@ export function AssetsPage() {
             setPage(1)
             setQuery(value)
           }}
-          searchPlaceholder="Search asset ID, product, serial, hostname, or IP"
-          empty={query.trim() ? 'No assets match this search.' : 'No assets yet. Add a unit or import a CSV.'}
+          searchPlaceholder="Search asset ID, product, serial, location, PO, hostname, or IP"
+          empty={query.trim() || usage ? 'No assets match this search.' : 'No assets yet. Add a unit or import a CSV.'}
           loading={!result}
           rows={result?.data ?? []}
           page={page}
@@ -227,6 +252,16 @@ export function AssetsPage() {
               ),
             },
             { key: 'location', label: 'Location', value: (row) => row.location?.name ?? '—' },
+            {
+              key: 'po',
+              label: 'PO',
+              value: (row) => (
+                <span className="inline-flex flex-col">
+                  <span>{row.ordered_po?.name ?? '—'}</span>
+                  {row.connected_po?.name ? <span className="text-xs text-muted">Connected to {row.connected_po.name}</span> : null}
+                </span>
+              ),
+            },
             { key: 'status', label: 'Status', value: (row) => <StatusPill value={row.status?.name ?? '—'} /> },
             { key: 'warranty', label: 'Warranty', value: (row) => <StatusPill value={warrantyLabel(row.warranty_status)} /> },
           ]}
