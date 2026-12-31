@@ -131,6 +131,7 @@ class PoSpareService
                     'customer_po_item_id' => $item->id,
                     'origin_project_id' => $asset->project_id,
                     'origin_customer_id' => $asset->customer_id,
+                    'origin_location_id' => $asset->location_id,
                     'created_by' => $user->id,
                     'updated_by' => $user->id,
                 ]);
@@ -255,13 +256,17 @@ class PoSpareService
 
     private function release(Asset $asset, PoSpareBinding $binding, User $user): void
     {
-        $asset->forceFill([
+        $restore = [
             'project_id' => $binding->origin_project_id,
             'customer_id' => $binding->origin_customer_id,
             'usage_status' => 'spare',
             'ownership' => 'nst',
             'updated_by' => $user->id,
-        ])->save();
+        ];
+
+        $restore['location_id'] = $binding->origin_location_id;
+
+        $asset->forceFill($restore)->save();
         $binding->delete();
     }
 

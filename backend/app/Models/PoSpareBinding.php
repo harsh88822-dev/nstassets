@@ -16,9 +16,15 @@ class PoSpareBinding extends Model
         'customer_po_item_id',
         'origin_project_id',
         'origin_customer_id',
+        'origin_location_id',
         'created_by',
         'updated_by',
     ];
+
+    public function originLocation(): BelongsTo
+    {
+        return $this->belongsTo(Location::class, 'origin_location_id');
+    }
 
     public function asset(): BelongsTo
     {

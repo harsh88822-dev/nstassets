@@ -71,38 +71,46 @@ class ProductImportService
             'started_at' => now(),
         ]);
 
-        $rows = $this->readCsv($file);
-        $history->forceFill(['total_rows' => count($rows)])->save();
+        try {
+            $rows = $this->readCsv($file);
+            $history->forceFill(['total_rows' => count($rows)])->save();
 
-        $success = 0;
-        $errors = [];
+            $success = 0;
+            $errors = [];
 
-        foreach ($rows as $index => $row) {
-            $rowNumber = $index + 2;
+            foreach ($rows as $index => $row) {
+                $rowNumber = $index + 2;
 
-            try {
-                $this->createProduct($row, $actor);
-                $success++;
-            } catch (ValidationException $exception) {
-                $message = collect($exception->errors())->flatten()->first() ?? 'This row could not be imported.';
-                $field = array_key_first($exception->errors());
-                $errors[] = $this->storeError($history, $rowNumber, is_string($field) ? $field : null, (string) $message, $row);
-            } catch (\Throwable) {
-                $errors[] = $this->storeError($history, $rowNumber, null, 'This row could not be imported.', $row);
+                try {
+                    $this->createProduct($row, $actor);
+                    $success++;
+                } catch (ValidationException $exception) {
+                    $message = collect($exception->errors())->flatten()->first() ?? 'This row could not be imported.';
+                    $field = array_key_first($exception->errors());
+                    $errors[] = $this->storeError($history, $rowNumber, is_string($field) ? $field : null, (string) $message, $row);
+                } catch (\Throwable) {
+                    $errors[] = $this->storeError($history, $rowNumber, null, 'This row could not be imported.', $row);
+                }
             }
+
+            $history->forceFill([
+                'success_rows' => $success,
+                'error_rows' => count($errors),
+                'status' => count($errors) === 0 ? 'completed' : ($success > 0 ? 'completed_with_errors' : 'failed'),
+                'finished_at' => now(),
+            ])->save();
+
+            return [
+                'history' => $history->fresh(),
+                'errors' => $errors,
+            ];
+        } catch (ValidationException $exception) {
+            $this->failHistory($history, $this->validationMessage($exception));
+            throw $exception;
+        } catch (\Throwable $exception) {
+            $this->failHistory($history, 'The CSV file could not be imported.');
+            throw $exception;
         }
-
-        $history->forceFill([
-            'success_rows' => $success,
-            'error_rows' => count($errors),
-            'status' => count($errors) === 0 ? 'completed' : ($success > 0 ? 'completed_with_errors' : 'failed'),
-            'finished_at' => now(),
-        ])->save();
-
-        return [
-            'history' => $history->fresh(),
-            'errors' => $errors,
-        ];
     }
 
     /**
@@ -155,6 +163,13 @@ class ProductImportService
             return $existing;
         }
 
+        $trashed = Category::onlyTrashed()->whereRaw('lower(name) = ?', [mb_strtolower($name)])->orderByDesc('id')->first();
+        if ($trashed) {
+            $trashed->restore();
+
+            return $trashed;
+        }
+
         $category = Category::query()->create([
             'name' => $name,
             'status' => 'active',
@@ -174,6 +189,17 @@ class ProductImportService
             return $existing;
         }
 
+        $trashed = Subcategory::onlyTrashed()
+            ->where('category_id', $category->id)
+            ->whereRaw('lower(name) = ?', [mb_strtolower($name)])
+            ->orderByDesc('id')
+            ->first();
+        if ($trashed) {
+            $trashed->restore();
+
+            return $trashed;
+        }
+
         $subcategory = Subcategory::query()->create([
             'category_id' => $category->id,
             'name' => $name,
@@ -189,6 +215,13 @@ class ProductImportService
         $existing = Manufacturer::query()->whereRaw('lower(name) = ?', [mb_strtolower($name)])->first();
         if ($existing) {
             return $existing;
+        }
+
+        $trashed = Manufacturer::onlyTrashed()->whereRaw('lower(name) = ?', [mb_strtolower($name)])->orderByDesc('id')->first();
+        if ($trashed) {
+            $trashed->restore();
+
+            return $trashed;
         }
 
         $brand = Manufacturer::query()->create([
@@ -305,5 +338,26 @@ class ProductImportService
             'field' => $field,
             'message' => $message,
         ];
+    }
+
+    private function failHistory(ImportHistory $history, string $message): void
+    {
+        if ($history->status !== 'processing') {
+            return;
+        }
+
+        $this->storeError($history, 0, 'file', $message, []);
+        $history->forceFill([
+            'status' => 'failed',
+            'error_rows' => max(1, (int) $history->error_rows),
+            'finished_at' => now(),
+        ])->save();
+    }
+
+    private function validationMessage(ValidationException $exception): string
+    {
+        $message = collect($exception->errors())->flatten()->first();
+
+        return is_string($message) && $message !== '' ? $message : 'The CSV file could not be imported.';
     }
 }

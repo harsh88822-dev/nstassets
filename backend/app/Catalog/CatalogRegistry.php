@@ -133,6 +133,7 @@ class CatalogRegistry
                 'references' => [
                     'child locations' => fn (Location $record) => ReferenceGuard::count('locations', 'parent_id', $record->id),
                     'assets' => fn (Location $record) => ReferenceGuard::count('assets', 'location_id', $record->id),
+                    'spare bindings' => fn (Location $record) => ReferenceGuard::count('po_spare_bindings', 'origin_location_id', $record->id, false),
                     'SAAS subscriptions' => fn (Location $record) => ReferenceGuard::count('saas_subscriptions', 'location_id', $record->id),
                     'movements' => fn (Location $record) => ReferenceGuard::count('asset_movements', 'from_location_id', $record->id, false)
                         + ReferenceGuard::count('asset_movements', 'to_location_id', $record->id, false),
@@ -523,16 +524,10 @@ class CatalogRegistry
             ]);
         }
 
-        $model = EquipmentModel::query()
-            ->where('manufacturer_id', $manufacturerId)
-            ->where('name', $name)
-            ->first();
+        $model = self::findProductModel($manufacturerId, $name);
 
         if (! $model) {
-            $model = EquipmentModel::onlyTrashed()
-                ->where('manufacturer_id', $manufacturerId)
-                ->where('name', $name)
-                ->first();
+            $model = self::findProductModel($manufacturerId, $name, true);
             $model?->restore();
         }
 
@@ -544,10 +539,7 @@ class CatalogRegistry
                     'status' => $data['status'] ?? 'active',
                 ]);
             } catch (\Illuminate\Database\UniqueConstraintViolationException) {
-                $model = EquipmentModel::withTrashed()
-                    ->where('manufacturer_id', $manufacturerId)
-                    ->where('name', $name)
-                    ->first();
+                $model = self::findProductModel($manufacturerId, $name, false, true);
                 if ($model?->trashed()) {
                     $model->restore();
                 }
@@ -575,6 +567,23 @@ class CatalogRegistry
         }
 
         return $model;
+    }
+
+    private static function findProductModel(int $manufacturerId, string $name, bool $trashedOnly = false, bool $withTrashed = false): ?EquipmentModel
+    {
+        $query = EquipmentModel::query()->where('manufacturer_id', $manufacturerId);
+        if ($trashedOnly) {
+            $query = EquipmentModel::onlyTrashed()->where('manufacturer_id', $manufacturerId);
+        } elseif ($withTrashed) {
+            $query = EquipmentModel::withTrashed()->where('manufacturer_id', $manufacturerId);
+        }
+
+        $exact = (clone $query)->where('name', $name)->first();
+        if ($exact) {
+            return $exact;
+        }
+
+        return $query->whereRaw('lower(name) = ?', [mb_strtolower($name)])->first();
     }
 
     /**

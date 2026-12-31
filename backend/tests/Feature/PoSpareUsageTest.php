@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\EndCustomer;
 use App\Models\Location;
 use App\Models\Manufacturer;
+use App\Models\PoSpareBinding;
 use App\Models\ProductType;
 use App\Models\Project;
 use App\Models\Role;
@@ -171,6 +172,138 @@ class PoSpareUsageTest extends TestCase
         ])->assertUnprocessable()->assertJsonValidationErrors(['asset_ids']);
         $this->assertEquals(0, $this->getJson('/api/v1/po-assets/'.$newPo['id'].'/spares')->json('data.0.remaining_qty'));
         $this->assertCount(4, $this->getJson('/api/v1/po-assets/'.$newPo['id'])->json('data.rows'));
+    }
+
+    public function test_unbinding_a_spare_restores_its_original_location_project_and_customer(): void
+    {
+        $this->signIn($this->userWithRole('admin'));
+        $originLocation = Location::query()->create(['type' => 'site', 'name' => 'Warehouse', 'status' => 'active']);
+        $otherLocation = Location::query()->create(['type' => 'site', 'name' => 'Site rack', 'status' => 'active']);
+        $product = $this->productType();
+        [$stockPo, $stockItem] = $this->order('PO-SPARE-ORIGIN', 'Stockyard', $product, 1);
+        [$sameLocationPo, $sameLocationItem] = $this->order('PO-SPARE-SAMELOC', 'Same site', $product, 2);
+        [$movedPo, $movedItem] = $this->order('PO-SPARE-MOVED', 'Moved site', $product, 2);
+
+        $this->postJson('/api/v1/po-assets/'.$stockPo['id'].'/receipts', [
+            'customer_po_item_id' => $stockItem,
+            'received_qty' => 2,
+        ])->assertCreated();
+        $this->postJson('/api/v1/po-assets/'.$stockPo['id'], [
+            'rows' => [
+                $this->unit($stockItem, 1, $originLocation->id, 'SN-KEEP-LOC', 'aa:bb:cc:dd:ee:21'),
+                $this->unit($stockItem, 2, $originLocation->id, 'SN-MOVE-LOC', 'aa:bb:cc:dd:ee:22'),
+            ],
+        ])->assertCreated();
+
+        $keep = Asset::query()->where('serial_number', 'SN-KEEP-LOC')->firstOrFail();
+        $moved = Asset::query()->where('serial_number', 'SN-MOVE-LOC')->firstOrFail();
+        $this->putJson('/api/v1/po-assets/'.$stockPo['id'].'/usage', [
+            'rows' => [
+                ['asset_id' => $keep->id, 'usage_status' => 'spare'],
+                ['asset_id' => $moved->id, 'usage_status' => 'spare'],
+            ],
+        ])->assertOk();
+
+        $keepOrigin = $keep->fresh();
+        $movedOrigin = $moved->fresh();
+
+        $this->postJson('/api/v1/po-assets/'.$sameLocationPo['id'].'/receipts', [
+            'customer_po_item_id' => $sameLocationItem,
+            'received_qty' => 1,
+        ])->assertCreated();
+        $this->postJson('/api/v1/po-assets/'.$sameLocationPo['id'].'/spares', [
+            'customer_po_item_id' => $sameLocationItem,
+            'asset_ids' => [$keep->id],
+        ])->assertOk();
+
+        $this->assertSame($originLocation->id, $keep->fresh()->location_id);
+        $this->assertSame($originLocation->id, PoSpareBinding::query()->where('asset_id', $keep->id)->value('origin_location_id'));
+        $this->assertEquals(0, $this->getJson('/api/v1/po-assets/'.$sameLocationPo['id'].'/reconciliation')->json('data.summary.missing_qty'));
+        $this->assertEquals(1, $this->getJson('/api/v1/po-assets/'.$sameLocationPo['id'].'/reconciliation')->json('data.summary.bound_spare_qty'));
+
+        $this->deleteJson('/api/v1/po-assets/'.$sameLocationPo['id'].'/spares/'.$keep->id)->assertOk();
+        $keepReleased = $keep->fresh();
+        $this->assertSame($keepOrigin->location_id, $keepReleased->location_id);
+        $this->assertSame($keepOrigin->project_id, $keepReleased->project_id);
+        $this->assertSame($keepOrigin->customer_id, $keepReleased->customer_id);
+        $this->assertSame('spare', $keepReleased->usage_status);
+        $this->assertSame('nst', $keepReleased->ownership);
+        $this->assertEquals(1, $this->getJson('/api/v1/po-assets/'.$sameLocationPo['id'].'/reconciliation')->json('data.summary.missing_qty'));
+        $this->assertEquals(0, $this->getJson('/api/v1/po-assets/'.$sameLocationPo['id'].'/reconciliation')->json('data.summary.bound_spare_qty'));
+
+        $this->postJson('/api/v1/po-assets/'.$movedPo['id'].'/receipts', [
+            'customer_po_item_id' => $movedItem,
+            'received_qty' => 1,
+        ])->assertCreated();
+        $this->postJson('/api/v1/po-assets/'.$movedPo['id'].'/spares', [
+            'customer_po_item_id' => $movedItem,
+            'asset_ids' => [$moved->id],
+            'location_id' => $otherLocation->id,
+        ])->assertOk();
+
+        $this->assertSame($otherLocation->id, $moved->fresh()->location_id);
+        $this->assertSame($originLocation->id, PoSpareBinding::query()->where('asset_id', $moved->id)->value('origin_location_id'));
+        $this->deleteJson('/api/v1/locations/'.$originLocation->id)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['record']);
+
+        $this->deleteJson('/api/v1/po-assets/'.$movedPo['id'].'/spares/'.$moved->id)->assertOk();
+        $movedReleased = $moved->fresh();
+        $this->assertSame($movedOrigin->location_id, $movedReleased->location_id);
+        $this->assertSame($movedOrigin->project_id, $movedReleased->project_id);
+        $this->assertSame($movedOrigin->customer_id, $movedReleased->customer_id);
+        $this->assertSame('spare', $movedReleased->usage_status);
+        $this->assertSame('nst', $movedReleased->ownership);
+        $this->assertEquals(1, $this->getJson('/api/v1/po-assets/'.$movedPo['id'].'/reconciliation')->json('data.summary.missing_qty'));
+    }
+
+    public function test_existing_spare_bindings_with_null_origin_location_can_still_be_unbound(): void
+    {
+        $this->signIn($this->userWithRole('admin'));
+        $location = Location::query()->create(['type' => 'site', 'name' => 'Legacy store', 'status' => 'active']);
+        $product = $this->productType();
+        [$stockPo, $stockItem] = $this->order('PO-SPARE-LEGACY', 'Legacy stock', $product, 1);
+        [$newPo, $newItem] = $this->order('PO-SPARE-LEGACY-NEW', 'Legacy site', $product, 2);
+
+        $this->postJson('/api/v1/po-assets/'.$stockPo['id'].'/receipts', [
+            'customer_po_item_id' => $stockItem,
+            'received_qty' => 2,
+        ])->assertCreated();
+        $this->postJson('/api/v1/po-assets/'.$stockPo['id'], [
+            'rows' => [
+                $this->unit($stockItem, 1, $location->id, 'SN-LEGACY', 'aa:bb:cc:dd:ee:31'),
+                $this->unit($stockItem, 2, $location->id, 'SN-LEGACY-KEEP', 'aa:bb:cc:dd:ee:32'),
+            ],
+        ])->assertCreated();
+        $asset = Asset::query()->where('serial_number', 'SN-LEGACY')->firstOrFail();
+        $this->putJson('/api/v1/po-assets/'.$stockPo['id'].'/usage', [
+            'rows' => [['asset_id' => $asset->id, 'usage_status' => 'spare']],
+        ])->assertOk();
+
+        $originProject = $asset->fresh()->project_id;
+        $originCustomer = $asset->fresh()->customer_id;
+
+        $this->postJson('/api/v1/po-assets/'.$newPo['id'].'/receipts', [
+            'customer_po_item_id' => $newItem,
+            'received_qty' => 1,
+        ])->assertCreated();
+        $this->postJson('/api/v1/po-assets/'.$newPo['id'].'/spares', [
+            'customer_po_item_id' => $newItem,
+            'asset_ids' => [$asset->id],
+            'location_id' => $location->id,
+        ])->assertOk();
+
+        PoSpareBinding::query()->where('asset_id', $asset->id)->update(['origin_location_id' => null]);
+
+        $this->deleteJson('/api/v1/po-assets/'.$newPo['id'].'/spares/'.$asset->id)->assertOk();
+        $released = $asset->fresh();
+        $this->assertSame('spare', $released->usage_status);
+        $this->assertSame('nst', $released->ownership);
+        $this->assertSame($originProject, $released->project_id);
+        $this->assertSame($originCustomer, $released->customer_id);
+        $this->assertEquals(1, $this->getJson('/api/v1/po-assets/'.$newPo['id'].'/reconciliation')->json('data.summary.missing_qty'));
+        $this->assertEquals(0, $this->getJson('/api/v1/po-assets/'.$newPo['id'].'/reconciliation')->json('data.summary.bound_spare_qty'));
+        $this->assertNull(PoSpareBinding::query()->where('asset_id', $asset->id)->first());
     }
 
     /**
