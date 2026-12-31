@@ -72,7 +72,7 @@ class LocationPlaceController extends Controller
     {
         $names = collect(IndiaCities::forState($state));
         $used = Location::query()
-            ->where('state', $state)
+            ->whereRaw('lower(state) = ?', [mb_strtolower($state)])
             ->whereNotNull('city')
             ->where('city', '!=', '')
             ->distinct()
@@ -117,7 +117,7 @@ class LocationPlaceController extends Controller
     private function partyCities(string $model, string $stateColumn, string $cityColumn, string $state)
     {
         return $model::query()
-            ->where($stateColumn, $state)
+            ->whereRaw('lower('.$stateColumn.') = ?', [mb_strtolower($state)])
             ->whereNotNull($cityColumn)
             ->where($cityColumn, '!=', '')
             ->distinct()

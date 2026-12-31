@@ -134,7 +134,7 @@ class AssetRegistrationTest extends TestCase
             ->assertJsonValidationErrors(['serial_number']);
     }
 
-    public function test_active_units_require_serial_mac_and_warranty_dates(): void
+    public function test_active_units_require_serial_and_can_omit_mac_and_warranty_dates(): void
     {
         $admin = $this->userWithRole('admin');
         $this->signIn($admin);
@@ -143,15 +143,17 @@ class AssetRegistrationTest extends TestCase
 
         $this->postJson('/api/v1/assets', $payload)
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['serial_number', 'mac_address', 'warranty_start', 'warranty_end']);
+            ->assertJsonValidationErrors(['serial_number']);
 
-        $this->postJson('/api/v1/assets', [
+        $created = $this->postJson('/api/v1/assets', [
             ...$payload,
             'serial_number' => 'SN-ACTIVE-1',
-            'mac_address' => 'aa:bb:cc:dd:ee:a1',
-            'warranty_start' => '2026-01-01',
-            'warranty_end' => '2027-01-01',
-        ])->assertCreated()->assertJsonPath('data.0.active_passive', 'active');
+        ])->assertCreated()->json('data.0');
+
+        $this->assertSame('active', $created['active_passive']);
+        $this->assertNull($created['mac_address']);
+        $this->assertNull($created['warranty_start']);
+        $this->assertNull($created['warranty_end']);
     }
 
     public function test_passive_units_can_omit_serial_mac_and_warranty_dates(): void

@@ -360,16 +360,8 @@ class PoAssetEntryService
         if ($active && $row['serial_number'] === null) {
             $errors[$prefix.'serial_number'] = 'Enter the serial number for this unit.';
         }
-        if ($active && $row['mac_address'] === null) {
-            $errors[$prefix.'mac_address'] = 'Enter the MAC address.';
-        } elseif ($row['mac_address'] !== null && ! preg_match('/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$|^([0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{12}$/', $row['mac_address'])) {
+        if ($row['mac_address'] !== null && ! preg_match('/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$|^([0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{12}$/', $row['mac_address'])) {
             $errors[$prefix.'mac_address'] = 'Enter a MAC address like AA:BB:CC:DD:EE:FF.';
-        }
-        if ($active && $row['warranty_start'] === null) {
-            $errors[$prefix.'warranty_start'] = 'Enter the warranty start date.';
-        }
-        if ($active && $row['warranty_end'] === null) {
-            $errors[$prefix.'warranty_end'] = 'Enter the warranty end date.';
         }
         if ($row['warranty_start'] && $row['warranty_end'] && $row['warranty_end'] < $row['warranty_start']) {
             $errors[$prefix.'warranty_end'] = 'Warranty end cannot be before the start date.';

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -8,7 +8,7 @@ import { inactiveRowClass, isInactiveValue, RecordList, RowActions, StatusPill }
 import { LookupCombo } from '@/components/quick-add'
 import type { QuickCatalog } from '@/components/quick-add'
 import { Button, CheckField, ComboBox, DetailList, Field, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note, Textarea } from '@/components/ui'
-import { ApiError, api, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
+import { ApiError, api, apiUrl, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
 import { formatDate, formatDateTime } from '@/lib/utils'
 import { catalogByKey, LOCATION_PARENTS } from '@/lib/catalogs'
 import type { CatalogField } from '@/lib/catalogs'
@@ -42,7 +42,7 @@ function labelOf(singular: string): string {
 
 function fieldBucket(field: CatalogField): 'classification' | 'details' | 'status' {
   if (field.kind === 'status' || field.kind === 'boolean' || field.name === 'slug' || field.name === 'sort_order') return 'status'
-  if (field.source || field.locationParent || (field.places && field.required) || field.options || field.name === 'model') return 'classification'
+  if (field.source || field.locationParent || field.places || field.options || field.name === 'model') return 'classification'
   return 'details'
 }
 
@@ -141,6 +141,32 @@ function payloadFrom(fields: CatalogField[], values: Record<string, string>): Re
   return payload
 }
 
+type ProductImportResult = {
+  data: {
+    filename: string
+    total_rows: number
+    success_rows: number
+    error_rows: number
+    errors: { row: number; field: string | null; message: string }[]
+  }
+}
+
+async function downloadProductTemplate() {
+  await ensureCsrf()
+  const response = await fetch(apiUrl('/api/v1/product-types/import/template'), {
+    credentials: 'include',
+    headers: { Accept: 'text/csv' },
+  })
+  if (!response.ok) throw new Error('Template download failed')
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = 'nst-product-import-template.csv'
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
 export function MasterListPage({ catalog }: { catalog: string }) {
   const definition = catalogByKey(catalog)
   const { can } = useAuth()
@@ -148,6 +174,9 @@ export function MasterListPage({ catalog }: { catalog: string }) {
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<Page | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [importing, setImporting] = useState(false)
+  const [importResult, setImportResult] = useState<ProductImportResult['data'] | null>(null)
 
   useEffect(() => {
     setPage(1)
@@ -183,7 +212,80 @@ export function MasterListPage({ catalog }: { catalog: string }) {
     }
   }
 
+  async function onProductTemplate() {
+    try {
+      await downloadProductTemplate()
+      toast.success('Template downloaded.')
+    } catch {
+      toast.error('Template could not be downloaded.')
+    }
+  }
+
+  async function onProductImport(file: File | null) {
+    if (!file) return
+    setImporting(true)
+    setImportResult(null)
+    try {
+      await ensureCsrf()
+      const body = new FormData()
+      body.append('file', file)
+      const response = await api<ProductImportResult>('/api/v1/product-types/import', { method: 'POST', body })
+      setImportResult(response.data)
+      if (response.data.success_rows > 0) {
+        toast.success(`${response.data.success_rows} product${response.data.success_rows === 1 ? '' : 's'} imported.`)
+        setReloadKey((value) => value + 1)
+      } else {
+        toast.error('No products were imported. Check the row errors.')
+      }
+    } catch (caught) {
+      if (caught instanceof ApiError) {
+        const first = Object.values(caught.errors)[0]?.[0]
+        toast.error(first ?? caught.message)
+      } else {
+        toast.error('Import failed.')
+      }
+    } finally {
+      setImporting(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
   return (
+    <div>
+      {catalog === 'product-types' && can('products.create') && (
+        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+          <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={() => void onProductTemplate()}>
+            Download CSV template
+          </Button>
+          <Button type="button" variant="secondary" className="w-full sm:w-auto" disabled={importing} onClick={() => fileRef.current?.click()}>
+            {importing ? 'Importing…' : 'Import CSV'}
+          </Button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".csv,text/csv"
+            className="hidden"
+            onChange={(event) => void onProductImport(event.target.files?.[0] ?? null)}
+          />
+        </div>
+      )}
+      {importResult && catalog === 'product-types' && (
+        <div className="mb-3 space-y-2">
+          <Note>
+            Imported {importResult.success_rows} of {importResult.total_rows} row{importResult.total_rows === 1 ? '' : 's'} from {importResult.filename}.
+            {importResult.error_rows > 0 ? ` ${importResult.error_rows} row${importResult.error_rows === 1 ? '' : 's'} failed.` : ''}
+          </Note>
+          {importResult.errors.length > 0 && (
+            <div className="overflow-hidden rounded-xl border border-line bg-card">
+              <ul className="divide-y divide-line text-sm">
+                {importResult.errors.map((item) => (
+                  <li key={`${item.row}-${item.message}`} className="px-3 py-2 text-danger">Row {item.row}: {item.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
     <RecordList
       title={definition.title}
       summary={result ? `${result.meta.total} ${result.meta.total === 1 ? 'record' : 'records'}` : 'Loading…'}
@@ -227,6 +329,7 @@ export function MasterListPage({ catalog }: { catalog: string }) {
         />
       )}
     />
+    </div>
   )
 }
 
@@ -383,6 +486,33 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
       }
       return next
     })
+    const dependents = definition.fields.filter((field) => field.filterBy?.field === name && field.places)
+    if (dependents.length > 0) {
+      setOptions((current) => {
+        const next = { ...current }
+        for (const field of dependents) next[field.name] = []
+        return next
+      })
+    }
+  }
+
+  async function reloadPlaces(field: CatalogField) {
+    if (!field.places) return
+    const params = new URLSearchParams({ kind: field.places })
+    if (field.filterBy) {
+      const selected = values[field.filterBy.field]
+      if (!selected) {
+        setOptions((current) => ({ ...current, [field.name]: [] }))
+        return
+      }
+      params.set(field.filterBy.param, selected)
+    }
+    try {
+      const response = await api<{ data: Option[] }>(`/api/v1/locations/places?${params.toString()}`)
+      setOptions((current) => ({ ...current, [field.name]: response.data }))
+    } catch {
+      toast.error('Dropdown lists could not be loaded.')
+    }
   }
 
   function choices(field: CatalogField): Option[] {
@@ -430,6 +560,10 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
     if (catalog === 'customers' || catalog === 'end-customers') {
       if ((values.billing_city ?? '').trim() && !(values.billing_state ?? '').trim()) local.billing_state = 'Select a billing state.'
       if (!sameAsBilling && (values.shipping_city ?? '').trim() && !(values.shipping_state ?? '').trim()) local.shipping_state = 'Select a shipping state.'
+    }
+    if (catalog === 'locations') {
+      const filled = ['state', 'city', 'address'].some((key) => (values[key] ?? '').trim() !== '')
+      if (!filled) local.city = 'Enter a state, city, or address.'
     }
     if (Object.keys(local).length) {
       const failed = validationError(local)
@@ -526,14 +660,15 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
     {
       title: classificationFields.length && detailFields.length ? 'Details' : '',
       description: classificationFields.length && detailFields.length
-        ? (catalog === 'locations' ? 'The full address and the alias used everywhere this location appears.' : 'The name and the other information stored on this record.')
+        ? (catalog === 'locations' ? 'State, city, and address can be left blank if another part of the location is filled.' : 'The name and the other information stored on this record.')
         : undefined,
       fields: [...detailFields, ...statusFields],
     },
   ]).filter((group) => group.fields.length > 0)
 
+  const locationHeading = locationLabel(values.address, values.city, values.state)
   const heading = viewing
-    ? values.name || values.contract_number || labelOf(definition.singular)
+    ? (catalog === 'locations' ? (locationHeading || values.name) : '') || values.name || values.address || values.city || values.contract_number || labelOf(definition.singular)
     : editing
       ? `Edit ${definition.singular}`
       : `New ${definition.singular}`
@@ -662,6 +797,7 @@ export function MasterFormPage({ catalog }: { catalog: string }) {
             placeholder={placeholder}
             allowCustom={field.allowCustom}
             searchHint={field.places === 'city' ? 'Type a city if it is not in the list.' : field.places === 'state' ? 'Type a state if it is not in the list.' : undefined}
+            onOpen={field.places ? () => void reloadPlaces(field) : undefined}
             onChange={(value) => changeField(field.name, value)}
           />
         ) : field.kind === 'select' || field.kind === 'status' ? (
@@ -757,4 +893,16 @@ function isQuickCatalog(source: string): source is QuickCatalog {
 function fieldLabel(field: CatalogField, values: Record<string, string>): string {
   const parentType = field.locationParent ? LOCATION_PARENTS[values.type ?? ''] : null
   return parentType ? `Parent ${parentType}` : field.label
+}
+
+function locationLabel(address?: string, city?: string, state?: string): string {
+  const parts: string[] = []
+  for (const part of [address, city, state]) {
+    const value = part?.trim() ?? ''
+    if (!value) continue
+    const tokens = parts.flatMap((existing) => existing.split(',').map((token) => token.trim().toLowerCase()))
+    if (tokens.includes(value.toLowerCase())) continue
+    parts.push(value)
+  }
+  return parts.join(', ')
 }

@@ -9,7 +9,7 @@ import { LookupCombo } from '@/components/quick-add'
 import { Button, ComboBox, Field, FormAlert, FormCard, FormGrid, Input, Note } from '@/components/ui'
 import { ApiError, api, apiUrl, ensureCsrf, fieldError, reportFormError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { formatDateTime } from '@/lib/utils'
+import { formatDate, formatDateTime } from '@/lib/utils'
 
 type Option = { id: number; name: string }
 type ProductOption = Option & {
@@ -84,11 +84,34 @@ type SpareOption = {
   id: number
   asset_code: string
   serial_number: string | null
+  mac_address?: string | null
+  warranty_start?: string | null
+  warranty_end?: string | null
+  usage_status?: string | null
+  ownership?: string | null
   location: string | null
+  project?: string | null
+  product?: string | null
+  customer?: string | null
+}
+
+type NstDetail = {
+  id: number | string
+  asset_code: string | null
+  serial_number: string | null
+  mac_address: string | null
+  warranty_start: string | null
+  warranty_end: string | null
+  location: string | null
+  project: string | null
+  product: string | null
+  customer: string | null
+  usage: string
 }
 
 type SpareGroup = {
   customer_po_item_id: number
+  remaining_qty?: number
   spare_count: number
   spares: SpareOption[]
 }
@@ -173,6 +196,7 @@ export function PoAssetsPage() {
   const [spareChoice, setSpareChoice] = useState<Record<number, string>>({})
   const [binding, setBinding] = useState(false)
   const [marking, setMarking] = useState<number | null>(null)
+  const [nstOpen, setNstOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const dirty = useRef(false)
   const rowsRef = useRef(rows)
@@ -508,9 +532,20 @@ export function PoAssetsPage() {
   }, [sheet])
   const unitsByItem = useMemo(() => {
     const counts = new Map<number, number>()
-    rows.forEach((row) => counts.set(row.customer_po_item_id, (counts.get(row.customer_po_item_id) ?? 0) + 1))
+    rows.forEach((row) => {
+      if (sources.get(rowKey(row))?.bound_spare) return
+      counts.set(row.customer_po_item_id, (counts.get(row.customer_po_item_id) ?? 0) + 1)
+    })
     return counts
-  }, [rows])
+  }, [rows, sources])
+  const spareUsedByItem = useMemo(() => {
+    const counts = new Map<number, number>()
+    rows.forEach((row) => {
+      if (!sources.get(rowKey(row))?.bound_spare) return
+      counts.set(row.customer_po_item_id, (counts.get(row.customer_po_item_id) ?? 0) + 1)
+    })
+    return counts
+  }, [rows, sources])
   const poQtyByItem = useMemo(() => {
     const counts = new Map<number, number>()
     sheet?.reconciliation?.lines.forEach((line) => {
@@ -518,10 +553,63 @@ export function PoAssetsPage() {
     })
     return counts
   }, [sheet])
+  const remainingByItem = useMemo(() => {
+    const counts = new Map<number, number>()
+    sheet?.reconciliation?.lines.forEach((line) => {
+      if (line.customer_po_item_id) counts.set(line.customer_po_item_id, line.missing_qty)
+    })
+    return counts
+  }, [sheet])
+  const spareFillGroups = spareGroups.filter((group) => (group.remaining_qty ?? remainingByItem.get(group.customer_po_item_id) ?? 0) > 0 && group.spare_count > 0)
   const lastPage = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
   const currentPage = Math.min(page, lastPage)
   const pageStart = (currentPage - 1) * PAGE_SIZE
   const pageRows = rows.slice(pageStart, pageStart + PAGE_SIZE)
+  const nstItems = useMemo(() => {
+    const items: NstDetail[] = []
+    const seen = new Set<string>()
+    sheet?.rows.forEach((row) => {
+      if (row.ownership !== 'nst') return
+      const key = row.asset_id ? `asset-${row.asset_id}` : rowKey(row)
+      if (seen.has(key)) return
+      seen.add(key)
+      const locationName = locations.options.find((item) => item.id === row.location_id)?.name ?? null
+      items.push({
+        id: key,
+        asset_code: row.asset_code,
+        serial_number: row.serial_number,
+        mac_address: row.mac_address,
+        warranty_start: row.warranty_start,
+        warranty_end: row.warranty_end,
+        location: locationName,
+        project: sheet.project?.name ?? null,
+        product: row.product,
+        customer: sheet.end_customer?.name ?? null,
+        usage: usageLabel(row.usage_status, row.bound_away, row.bound_po_number),
+      })
+    })
+    spareGroups.forEach((group) => {
+      group.spares.forEach((spare) => {
+        const key = `asset-${spare.id}`
+        if (seen.has(key)) return
+        seen.add(key)
+        items.push({
+          id: key,
+          asset_code: spare.asset_code,
+          serial_number: spare.serial_number,
+          mac_address: spare.mac_address ?? null,
+          warranty_start: spare.warranty_start ?? null,
+          warranty_end: spare.warranty_end ?? null,
+          location: spare.location,
+          project: spare.project ?? null,
+          product: spare.product ?? null,
+          customer: spare.customer ?? null,
+          usage: 'Spare',
+        })
+      })
+    })
+    return items
+  }, [locations.options, sheet, spareGroups])
 
   useEffect(() => {
     if (page > lastPage) setPage(lastPage)
@@ -532,7 +620,7 @@ export function PoAssetsPage() {
       <header className="mb-3">
         <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Incoming Assets</h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-          Select a project and PO number. After received quantity is recorded, data entry lists only those received units. The submitted PO quantity stays unchanged. Enter serial number, MAC address, and warranty dates, or download the Excel sheet, fill those columns, and upload it. Saved serials are installed unless you mark them Spare. Spare serials of the same part code can be bound to a later PO. Work is saved as a draft if you stop or leave.
+          Select a project and PO number. After received quantity is recorded, data entry lists only those received units. Remaining PO quantity can be filled from NST spare of the same part code. The submitted PO quantity stays unchanged. Enter the serial number. MAC address and warranty dates are optional. Saved serials are installed unless you mark them Spare. Work is saved as a draft if you stop or leave.
         </p>
       </header>
 
@@ -562,6 +650,7 @@ export function PoAssetsPage() {
                 setSheet(response.data)
                 setRows(response.data.rows.map(toDraft))
               })
+              void reloadSpares()
             }}
           />
         </div>
@@ -611,8 +700,40 @@ export function PoAssetsPage() {
             </div>
           )}
           <FormAlert error={error} />
-          {sheet.reconciliation?.uses_receipts && rows.length === 0 && (
-            <Note>Record the received quantity for a part code to list its units for data entry. Unreceived quantity stays missing against the submitted PO quantity.</Note>
+          {sheet.reconciliation?.uses_receipts && rows.filter((row) => !sources.get(rowKey(row))?.bound_spare).length === 0 && (
+            <Note>Record the received quantity for a part code to list its units for data entry. Remaining PO quantity can be filled from NST spare. Unreceived quantity stays missing until it is received, filled from spare, or closed.</Note>
+          )}
+          {spareFillGroups.length > 0 && (
+            <div className="space-y-3 rounded-xl border border-line bg-card p-4">
+              <div>
+                <p className="text-sm font-medium text-ink">Fill remaining PO quantity from NST spare</p>
+                <p className="mt-1 text-sm text-muted">Use spare serials only for the quantity still missing on this PO. Received units stay on the data-entry rows below.</p>
+              </div>
+              {spareFillGroups.map((group) => {
+                const line = sheet.reconciliation?.lines.find((item) => item.customer_po_item_id === group.customer_po_item_id)
+                const remaining = group.remaining_qty ?? remainingByItem.get(group.customer_po_item_id) ?? 0
+                return (
+                  <div key={group.customer_po_item_id} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                    <div className="min-w-64 flex-1">
+                      <p className="mb-1 text-sm text-ink">{line?.model || line?.item_name || 'Part code'} · {remaining} still needed · {group.spare_count} NST spare available</p>
+                      <ComboBox
+                        id={`spare-${group.customer_po_item_id}`}
+                        value={spareChoice[group.customer_po_item_id] ?? ''}
+                        options={group.spares.map((spare) => ({
+                          id: spare.id,
+                          name: `${spare.serial_number || spare.asset_code}${spare.location ? ` · ${spare.location}` : ''}`,
+                        }))}
+                        placeholder="Select a spare serial"
+                        onChange={(value) => setSpareChoice((current) => ({ ...current, [group.customer_po_item_id]: value }))}
+                      />
+                    </div>
+                    <Button type="button" variant="secondary" disabled={binding || !spareChoice[group.customer_po_item_id]} onClick={() => void bindSpare(group.customer_po_item_id)}>
+                      Bind spare
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
           )}
           {rows.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -655,41 +776,29 @@ export function PoAssetsPage() {
                         <td className="px-2 py-2 text-sm font-medium text-ink" colSpan={8}>
                           <div>{source?.product ?? 'Product'} · PO qty {poQtyByItem.get(row.customer_po_item_id) ?? unitsByItem.get(row.customer_po_item_id) ?? 0}
                           {sheet?.reconciliation?.uses_receipts
-                            ? ` · ${unitsByItem.get(row.customer_po_item_id) ?? 0} units for data entry`
+                            ? ` · ${unitsByItem.get(row.customer_po_item_id) ?? 0} received units for data entry`
+                            : ''}
+                          {(spareUsedByItem.get(row.customer_po_item_id) ?? 0) > 0
+                            ? ` · ${spareUsedByItem.get(row.customer_po_item_id)} spare used`
+                            : ''}
+                          {(remainingByItem.get(row.customer_po_item_id) ?? 0) > 0
+                            ? ` · ${remainingByItem.get(row.customer_po_item_id)} still needed`
                             : ''}
                           {(unitsByItem.get(row.customer_po_item_id) ?? 0) > (poQtyByItem.get(row.customer_po_item_id) ?? 0)
                             ? ` · ${(unitsByItem.get(row.customer_po_item_id) ?? 0) - (poQtyByItem.get(row.customer_po_item_id) ?? 0)} additional NST units`
                             : ''}
                           </div>
-                          {(spareGroups.find((group) => group.customer_po_item_id === row.customer_po_item_id)?.spare_count ?? 0) > 0 && (
-                            <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
-                              <div className="min-w-64">
-                                <ComboBox
-                                  id={`spare-${row.customer_po_item_id}`}
-                                  value={spareChoice[row.customer_po_item_id] ?? ''}
-                                  options={(spareGroups.find((group) => group.customer_po_item_id === row.customer_po_item_id)?.spares ?? []).map((spare) => ({
-                                    id: spare.id,
-                                    name: `${spare.serial_number || spare.asset_code}${spare.location ? ` · ${spare.location}` : ''}`,
-                                  }))}
-                                  placeholder="Select a spare serial"
-                                  onChange={(value) => setSpareChoice((current) => ({ ...current, [row.customer_po_item_id]: value }))}
-                                />
-                              </div>
-                              <Button type="button" variant="secondary" size="sm" disabled={binding || !spareChoice[row.customer_po_item_id]} onClick={() => void bindSpare(row.customer_po_item_id)}>
-                                Bind spare
-                              </Button>
-                              <p className="text-xs font-normal text-muted">
-                                {spareGroups.find((group) => group.customer_po_item_id === row.customer_po_item_id)?.spare_count} NST spare available
-                              </p>
-                            </div>
-                          )}
                         </td>
                       </tr>
                     )}
                     <tr className={`border-t border-line align-top ${source?.ownership === 'nst' ? nstRowClass : ''}`}>
                       <td className="px-2 py-2 text-muted">
                         {source?.bound_spare ? 'Spare' : row.unit_index}
-                        {source?.ownership === 'nst' ? <span className="mt-1 block"><OwnershipPill ownership="nst" /></span> : null}
+                        {source?.ownership === 'nst' ? (
+                          <button type="button" className="mt-1 block" onClick={() => setNstOpen(true)}>
+                            <OwnershipPill ownership="nst" />
+                          </button>
+                        ) : null}
                         {row.saved && source?.asset_code ? (
                           <Link className="mt-1 block text-ink underline" to={`/assets/${source.asset_id}?view=1`}>{source.asset_code}</Link>
                         ) : null}
@@ -713,15 +822,15 @@ export function PoAssetsPage() {
                         {fieldError(error, `rows.${key}.serial_number`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.serial_number`)}</p>}
                       </td>
                       <td className="min-w-40 px-2 py-2">
-                        <Input id={`mac-${key}`} value={row.mac_address} disabled={row.saved} required={active} placeholder="AA:BB:CC:DD:EE:FF" onChange={(event) => updateRow(key, { mac_address: event.target.value })} />
+                        <Input id={`mac-${key}`} value={row.mac_address} disabled={row.saved} placeholder="AA:BB:CC:DD:EE:FF" onChange={(event) => updateRow(key, { mac_address: event.target.value })} />
                         {fieldError(error, `rows.${key}.mac_address`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.mac_address`)}</p>}
                       </td>
                       <td className="min-w-40 px-2 py-2">
-                        <DatePicker id={`warranty-start-${key}`} value={row.warranty_start} disabled={row.saved} required={active} onChange={(value) => updateRow(key, { warranty_start: value })} />
+                        <DatePicker id={`warranty-start-${key}`} value={row.warranty_start} disabled={row.saved} onChange={(value) => updateRow(key, { warranty_start: value })} />
                         {fieldError(error, `rows.${key}.warranty_start`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.warranty_start`)}</p>}
                       </td>
                       <td className="min-w-40 px-2 py-2">
-                        <DatePicker id={`warranty-end-${key}`} value={row.warranty_end} disabled={row.saved} required={active} onChange={(value) => updateRow(key, { warranty_end: value })} />
+                        <DatePicker id={`warranty-end-${key}`} value={row.warranty_end} disabled={row.saved} onChange={(value) => updateRow(key, { warranty_end: value })} />
                         {fieldError(error, `rows.${key}.warranty_end`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.warranty_end`)}</p>}
                       </td>
                       <td className="min-w-40 px-2 py-2">
@@ -761,6 +870,55 @@ export function PoAssetsPage() {
             <Button type="button" disabled={pending || rows.every((row) => row.saved)} onClick={() => void saveAssets()}>
               {pending ? 'Saving…' : 'Save assets'}
             </Button>
+          </div>
+        </div>
+      )}
+      {nstOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-3 sm:items-center" onMouseDown={(event) => { if (event.target === event.currentTarget) setNstOpen(false) }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="nst-property-title" className="max-h-[90vh] w-full max-w-4xl overflow-auto rounded-2xl border border-line bg-card p-4 shadow-lg sm:p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="nst-property-title" className="text-lg font-semibold text-ink">NST Property</h2>
+                <p className="mt-1 text-sm text-muted">All NST property items for this PO, with serial, MAC, warranty, location, and usage.</p>
+              </div>
+              <Button type="button" variant="secondary" onClick={() => setNstOpen(false)}>Close</Button>
+            </div>
+            {nstItems.length === 0 ? (
+              <p className="mt-4 text-sm text-muted">No NST property items are available for this PO.</p>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="min-w-[760px] w-full text-left text-sm">
+                  <thead className="bg-paper text-xs uppercase tracking-wide text-muted">
+                    <tr>
+                      <th className="px-2 py-2 font-medium">Asset ID</th>
+                      <th className="px-2 py-2 font-medium">Product</th>
+                      <th className="px-2 py-2 font-medium">Serial</th>
+                      <th className="px-2 py-2 font-medium">MAC</th>
+                      <th className="px-2 py-2 font-medium">Warranty</th>
+                      <th className="px-2 py-2 font-medium">Location</th>
+                      <th className="px-2 py-2 font-medium">Project</th>
+                      <th className="px-2 py-2 font-medium">Customer</th>
+                      <th className="px-2 py-2 font-medium">Usage</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {nstItems.map((item) => (
+                      <tr key={String(item.id)} className="border-t border-line">
+                        <td className="px-2 py-2">{item.asset_code || '—'}</td>
+                        <td className="px-2 py-2">{item.product || '—'}</td>
+                        <td className="px-2 py-2">{item.serial_number || '—'}</td>
+                        <td className="px-2 py-2">{item.mac_address || '—'}</td>
+                        <td className="px-2 py-2">{item.warranty_start || item.warranty_end ? `${formatDate(item.warranty_start)} – ${formatDate(item.warranty_end)}` : '—'}</td>
+                        <td className="px-2 py-2">{item.location || '—'}</td>
+                        <td className="px-2 py-2">{item.project || '—'}</td>
+                        <td className="px-2 py-2">{item.customer || '—'}</td>
+                        <td className="px-2 py-2">{item.usage}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}

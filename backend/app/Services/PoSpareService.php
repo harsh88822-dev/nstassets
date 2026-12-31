@@ -22,9 +22,14 @@ class PoSpareService
     {
         $po->loadMissing('items');
 
-        return $po->items->map(function (CustomerPoItem $item) use ($user, $po): array {
+        $summary = $this->reconciliation->summary($po);
+        $lines = collect($summary['lines'])->keyBy('customer_po_item_id');
+
+        return $po->items->map(function (CustomerPoItem $item) use ($user, $po, $lines): array {
+            $line = $lines->get($item->id, []);
+            $remaining = (float) ($line['missing_qty'] ?? 0);
             $spares = $this->spareQuery($user, $item, $po)
-                ->with(['location:id,name', 'project:id,name'])
+                ->with(['location:id,name,city,state,address', 'project:id,name', 'productType:id,name', 'customer:id,name'])
                 ->orderBy('serial_number')
                 ->orderBy('id')
                 ->get()
@@ -33,8 +38,14 @@ class PoSpareService
                     'asset_code' => $asset->asset_code,
                     'serial_number' => $asset->serial_number,
                     'mac_address' => $asset->mac_address,
-                    'location' => $asset->location?->name,
+                    'warranty_start' => $asset->warranty_start?->toDateString(),
+                    'warranty_end' => $asset->warranty_end?->toDateString(),
+                    'usage_status' => $asset->usage_status,
+                    'ownership' => $asset->ownership,
+                    'location' => $asset->location?->displayLabel(),
                     'project' => $asset->project?->name,
+                    'product' => $asset->productType?->name,
+                    'customer' => $asset->customer?->name,
                 ])
                 ->values()
                 ->all();
@@ -42,6 +53,7 @@ class PoSpareService
             return [
                 'customer_po_item_id' => $item->id,
                 'product_type_id' => $item->product_type_id,
+                'remaining_qty' => $remaining,
                 'spare_count' => count($spares),
                 'spares' => $spares,
             ];
@@ -80,6 +92,15 @@ class PoSpareService
         return DB::transaction(function () use ($user, $po, $item, $assetIds, $locationId): array {
             $locked = CustomerPo::query()->whereKey($po->id)->lockForUpdate()->firstOrFail();
             $original = $this->reconciliation->originalQuantities($locked);
+            $line = collect($this->reconciliation->summary($locked)['lines'])->firstWhere('customer_po_item_id', $item->id);
+            $remaining = (float) ($line['missing_qty'] ?? 0);
+            if (count($assetIds) - $remaining > 0.00001) {
+                throw ValidationException::withMessages([
+                    'asset_ids' => $remaining <= 0
+                        ? 'This part code is already covered. Spare serials are only used for the remaining PO quantity.'
+                        : 'Bind only '.$this->qtyLabel($remaining).' spare serial'.($remaining == 1.0 ? '' : 's').' for the remaining PO quantity.',
+                ]);
+            }
 
             foreach ($assetIds as $assetId) {
                 $asset = Asset::query()->visibleTo($user)->whereKey($assetId)->lockForUpdate()->first();
@@ -242,6 +263,11 @@ class PoSpareService
             'updated_by' => $user->id,
         ])->save();
         $binding->delete();
+    }
+
+    private function qtyLabel(float $qty): string
+    {
+        return rtrim(rtrim(number_format($qty, 2, '.', ''), '0'), '.');
     }
 
     private function reopenAndClamp(CustomerPo $po, ?CustomerPoItem $item): void

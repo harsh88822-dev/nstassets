@@ -277,13 +277,9 @@ export function AssetFormPage() {
     if (ipAddress.trim() && !/^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]+$/.test(ipAddress.trim())) {
       local.ip_address = 'Enter a valid IPv4 or IPv6 address.'
     }
-    if (needsIdentity && !macAddress.trim()) {
-      local.mac_address = 'Enter the MAC address.'
-    } else if (macAddress.trim() && !/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$|^([0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{12}$/.test(macAddress.trim())) {
+    if (macAddress.trim() && !/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$|^([0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{12}$/.test(macAddress.trim())) {
       local.mac_address = 'Enter a MAC address like AA:BB:CC:DD:EE:FF.'
     }
-    if (needsIdentity && !warrantyStart) local.warranty_start = 'Enter the warranty start date.'
-    if (needsIdentity && !warrantyEnd) local.warranty_end = 'Enter the warranty end date.'
     if (warrantyStart && warrantyEnd && warrantyEnd < warrantyStart) {
       local.warranty_end = 'Warranty end cannot be before the start date.'
     }
@@ -482,7 +478,7 @@ export function AssetFormPage() {
           <FormCard>
             <FormSection id="classification" title="Project and classification" description="Choose the project, then the category, subcategory, product, and Active or Passive. Active units need a serial number.">
               <FormGrid>
-                <Field label="Project" htmlFor="project_id" required error={fieldError(error, 'project_id')} hint={selectedProject?.description || (selectedProject?.code ? `Code ${selectedProject.code}` : undefined)}>
+                <Field label="Project" htmlFor="project_id" required error={fieldError(error, 'project_id')} hint={selectedProject?.description || undefined}>
                   <LookupCombo id="project_id" catalog="projects" required value={projectId} options={projects.options} loading={projects.loading} disabled={!editable} placeholder="Select a project" onChange={setProjectId} onCreated={(created) => projects.remember({ id: created.id, name: created.name, code: created.code ?? null, description: created.description ?? null })} />
                 </Field>
                 <Field label="Category" htmlFor="category_id" required error={fieldError(error, 'category_id')}>
@@ -519,7 +515,7 @@ export function AssetFormPage() {
           </FormCard>
 
           <FormCard>
-            <FormSection id="network" title="Network information" description={activePassive === 'active' ? 'Active units need a MAC address. The same IP cannot be used again for the same project, device, and location.' : 'Leave these blank for equipment that is not on the network. The same IP cannot be used again for the same project, device, and location.'}>
+            <FormSection id="network" title="Network information" description="MAC address is optional. The same IP cannot be used again for the same project, device, and location.">
               <FormGrid>
                 <Field label="IP address" htmlFor="ip_address" error={fieldError(error, 'ip_address')} hint="Unique for this project, product type, and location.">
                   <Input id="ip_address" value={ipAddress} disabled={!editable} placeholder="192.168.1.10 or 2001:db8::1" onChange={(event) => setIpAddress(event.target.value)} />
@@ -527,8 +523,8 @@ export function AssetFormPage() {
                 <Field label="Hostname" htmlFor="hostname" error={fieldError(error, 'hostname')}>
                   <Input id="hostname" value={hostname} disabled={!editable} placeholder="core-switch-1" onChange={(event) => setHostname(event.target.value)} />
                 </Field>
-                <Field label="MAC address" htmlFor="mac_address" required={activePassive === 'active'} error={fieldError(error, 'mac_address')}>
-                  <Input id="mac_address" required={activePassive === 'active'} value={macAddress} disabled={!editable} placeholder="AA:BB:CC:DD:EE:FF" onChange={(event) => setMacAddress(event.target.value)} />
+                <Field label="MAC address" htmlFor="mac_address" error={fieldError(error, 'mac_address')}>
+                  <Input id="mac_address" value={macAddress} disabled={!editable} placeholder="AA:BB:CC:DD:EE:FF" onChange={(event) => setMacAddress(event.target.value)} />
                 </Field>
               </FormGrid>
             </FormSection>
@@ -559,13 +555,13 @@ export function AssetFormPage() {
           </FormCard>
 
           <FormCard>
-            <FormSection id="warranty" title="Warranty and purchase" description={activePassive === 'active' ? 'Active units need warranty start and end. Warranty end cannot be before the start. Installation cannot be before the purchase date.' : 'Warranty end cannot be before the start. Installation cannot be before the purchase date.'}>
+            <FormSection id="warranty" title="Warranty and purchase" description="Warranty start and end are optional. Warranty end cannot be before the start. Installation cannot be before the purchase date.">
               <FormGrid>
-                <Field label="Warranty start" htmlFor="warranty_start" required={activePassive === 'active'} error={fieldError(error, 'warranty_start')}>
-                  <DatePicker id="warranty_start" required={activePassive === 'active'} value={warrantyStart} disabled={!editable} onChange={setWarrantyStart} />
+                <Field label="Warranty start" htmlFor="warranty_start" error={fieldError(error, 'warranty_start')}>
+                  <DatePicker id="warranty_start" value={warrantyStart} disabled={!editable} onChange={setWarrantyStart} />
                 </Field>
-                <Field label="Warranty end" htmlFor="warranty_end" required={activePassive === 'active'} error={fieldError(error, 'warranty_end')}>
-                  <DatePicker id="warranty_end" required={activePassive === 'active'} value={warrantyEnd} disabled={!editable} onChange={setWarrantyEnd} />
+                <Field label="Warranty end" htmlFor="warranty_end" error={fieldError(error, 'warranty_end')}>
+                  <DatePicker id="warranty_end" value={warrantyEnd} disabled={!editable} onChange={setWarrantyEnd} />
                 </Field>
                 <Field label="Purchase date" htmlFor="purchase_date">
                   <DatePicker id="purchase_date" value={purchaseDate} disabled={!editable} onChange={setPurchaseDate} />

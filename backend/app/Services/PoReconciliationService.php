@@ -424,7 +424,7 @@ class PoReconciliationService
         $bound = $this->qty((float) $boundSpares);
         $covered = $this->qty($received + $bound);
         $additional = $this->qty(max($received - $poQty, 0));
-        $customerQty = $this->qty(min($covered, $poQty));
+        $customerQty = $this->qty(min($received, $poQty));
         $missing = $this->qty(max($poQty - $covered, 0));
         $closed = $this->qty(min((float) ($closure?->closed_qty ?? 0), $missing));
         $openMissing = $this->qty(max($missing - $closed, 0));

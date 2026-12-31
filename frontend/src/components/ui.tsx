@@ -196,6 +196,7 @@ export function ComboBox({
   emptyLabel,
   createLabel,
   onCreate,
+  onOpen,
 }: {
   id?: string
   value: string
@@ -214,6 +215,7 @@ export function ComboBox({
   emptyLabel?: string
   createLabel?: string
   onCreate?: (query: string) => void
+  onOpen?: () => void
 }) {
   const listId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -272,7 +274,11 @@ export function ComboBox({
         className="flex h-11 w-full items-center justify-between rounded-lg border border-line bg-card px-3 text-left text-sm text-ink outline-none focus:border-ink focus:ring-2 focus:ring-ink/15 disabled:cursor-not-allowed disabled:bg-paper disabled:text-muted"
         onClick={() => {
           setQuery('')
-          setOpen((current) => !current)
+          setOpen((current) => {
+            const next = !current
+            if (next) onOpen?.()
+            return next
+          })
         }}
         onKeyDown={(event) => {
           if (event.key !== 'Tab') return

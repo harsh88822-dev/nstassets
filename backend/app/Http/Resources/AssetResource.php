@@ -107,7 +107,7 @@ class AssetResource extends JsonResource
 
         return [
             'id' => $related->id,
-            'name' => $related->name,
+            'name' => $related instanceof \App\Models\Location ? $related->displayLabel() : $related->name,
         ];
     }
 }

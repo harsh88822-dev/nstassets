@@ -68,10 +68,6 @@ const catalogMeta: Record<QuickCatalog, { permission: string; singular: string; 
   contracts: { permission: 'contracts', singular: 'contract', empty: 'No contracts yet.' },
 }
 
-function suggestCode(name: string): string {
-  return name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 20)
-}
-
 export function LookupCombo({
   catalog,
   createDefaults,
@@ -134,7 +130,7 @@ export function QuickAddDialog({
   const [values, setValues] = useState<Record<string, string>>(() => ({
     name: catalog === 'contracts' ? '' : (defaults?.name || initialName || ''),
     contract_number: catalog === 'contracts' ? initialName : '',
-    code: catalog === 'contracts' ? '' : suggestCode(initialName),
+    code: '',
     category_id: defaults?.category_id ?? '',
     subcategory_id: defaults?.subcategory_id ?? '',
     customer_id: defaults?.customer_id ?? '',
@@ -232,55 +228,62 @@ export function QuickAddDialog({
     }
   }, [catalog, values.category_id])
 
-  useEffect(() => {
-    if (catalog !== 'locations' || !values.state) {
-      setCities([])
+  async function loadCities(state: string, setter: (rows: { id: string; name: string }[]) => void) {
+    if (!state) {
+      setter([])
       return
     }
+    try {
+      const response = await api<{ data: { id: string; name: string }[] }>(`/api/v1/locations/places?kind=city&state=${encodeURIComponent(state)}`)
+      setter(response.data)
+    } catch {
+      setter([])
+    }
+  }
+
+  async function loadStates() {
+    try {
+      const response = await api<{ data: { id: string; name: string }[] }>('/api/v1/locations/places?kind=state')
+      setStates(response.data)
+    } catch {
+      toast.error('The add form could not load its lists.')
+    }
+  }
+
+  useEffect(() => {
+    if (catalog !== 'locations') return
+    setCities([])
+    if (!values.state) return
     let active = true
-    api<{ data: { id: string; name: string }[] }>(`/api/v1/locations/places?kind=city&state=${encodeURIComponent(values.state)}`)
-      .then((response) => {
-        if (active) setCities(response.data)
-      })
-      .catch(() => {
-        if (active) setCities([])
-      })
+    void loadCities(values.state, (rows) => {
+      if (active) setCities(rows)
+    })
     return () => {
       active = false
     }
   }, [catalog, values.state])
 
   useEffect(() => {
-    if ((catalog !== 'customers' && catalog !== 'end-customers') || !values.billing_state) {
-      setBillingCities([])
-      return
-    }
+    if (catalog !== 'customers' && catalog !== 'end-customers') return
+    setBillingCities([])
+    if (!values.billing_state) return
     let active = true
-    api<{ data: { id: string; name: string }[] }>(`/api/v1/locations/places?kind=city&state=${encodeURIComponent(values.billing_state)}`)
-      .then((response) => {
-        if (active) setBillingCities(response.data)
-      })
-      .catch(() => {
-        if (active) setBillingCities([])
-      })
+    void loadCities(values.billing_state, (rows) => {
+      if (active) setBillingCities(rows)
+    })
     return () => {
       active = false
     }
   }, [catalog, values.billing_state])
 
   useEffect(() => {
-    if ((catalog !== 'customers' && catalog !== 'end-customers') || !values.shipping_state) {
-      setShippingCities([])
-      return
-    }
+    if (catalog !== 'customers' && catalog !== 'end-customers') return
+    setShippingCities([])
+    if (!values.shipping_state) return
     let active = true
-    api<{ data: { id: string; name: string }[] }>(`/api/v1/locations/places?kind=city&state=${encodeURIComponent(values.shipping_state)}`)
-      .then((response) => {
-        if (active) setShippingCities(response.data)
-      })
-      .catch(() => {
-        if (active) setShippingCities([])
-      })
+    void loadCities(values.shipping_state, (rows) => {
+      if (active) setShippingCities(rows)
+    })
     return () => {
       active = false
     }
@@ -289,9 +292,6 @@ export function QuickAddDialog({
   function change(name: string, value: string) {
     setValues((current) => {
       const next = { ...current, [name]: value }
-      if (name === 'name' && (!current.code || current.code === suggestCode(current.name))) {
-        next.code = suggestCode(value)
-      }
       if (name === 'category_id') next.subcategory_id = ''
       if (name === 'state') next.city = ''
       if (name === 'billing_state') next.billing_city = ''
@@ -374,20 +374,17 @@ export function QuickAddDialog({
             </>
           ) : catalog === 'locations' ? (
             <>
-              <Field label="State" htmlFor="quick-location-state" required error={fieldError(error, 'state')}>
-                <ComboBox id="quick-location-state" required value={values.state} options={states} allowCustom placeholder="Select a state" searchHint="Type a state if it is not in the list." onChange={(value) => change('state', value)} />
+              <Field label="State" htmlFor="quick-location-state" error={fieldError(error, 'state')}>
+                <ComboBox id="quick-location-state" value={values.state} options={states} allowCustom placeholder="Select a state" searchHint="Type a state if it is not in the list." onOpen={() => void loadStates()} onChange={(value) => change('state', value)} />
               </Field>
-              <Field label="City" htmlFor="quick-location-city" required error={fieldError(error, 'city')}>
-                <ComboBox id="quick-location-city" required value={values.city} options={cities} allowCustom disabled={!values.state} placeholder={values.state ? 'Select a city' : 'Select a state first'} searchHint="Type a city if it is not in the list." onChange={(value) => change('city', value)} />
+              <Field label="City" htmlFor="quick-location-city" error={fieldError(error, 'city')}>
+                <ComboBox id="quick-location-city" value={values.city} options={cities} allowCustom disabled={!values.state} placeholder={values.state ? 'Select a city' : 'Select a state first'} searchHint="Type a city if it is not in the list." onOpen={() => void loadCities(values.state, setCities)} onChange={(value) => change('city', value)} />
               </Field>
               <div className="sm:col-span-2">
-                <Field label="Full address" htmlFor="quick-location-address" required error={fieldError(error, 'address')}>
+                <Field label="Full address" htmlFor="quick-location-address" error={fieldError(error, 'address')}>
                   <Textarea id="quick-location-address" rows={3} value={values.address} onChange={(event) => change('address', event.target.value)} />
                 </Field>
               </div>
-              <Field label="Alias name" htmlFor="quick-location-name" required error={fieldError(error, 'name')}>
-                <Input id="quick-location-name" value={values.name} onChange={(event) => change('name', event.target.value)} />
-              </Field>
             </>
           ) : (
             <>
@@ -427,11 +424,6 @@ export function QuickAddDialog({
                   <Input id="quick-name" value={values.name} autoFocus onChange={(event) => change('name', event.target.value)} />
                 </Field>
               )}
-              {catalog === 'projects' && (
-                <Field label="Code" htmlFor="quick-code" required error={fieldError(error, 'code')}>
-                  <Input id="quick-code" value={values.code} onChange={(event) => change('code', event.target.value)} />
-                </Field>
-              )}
               {(catalog === 'customers' || catalog === 'end-customers') && (
                 <>
                   <Field label="Contact person" htmlFor="quick-contact" error={fieldError(error, 'contact_person')}>
@@ -449,10 +441,10 @@ export function QuickAddDialog({
                     </Field>
                   </div>
                   <Field label="Billing state" htmlFor="quick-billing-state" error={fieldError(error, 'billing_state')}>
-                    <ComboBox id="quick-billing-state" value={values.billing_state} options={states} allowCustom placeholder="Select a state" searchHint="Type a state if it is not in the list." onChange={(value) => change('billing_state', value)} />
+                    <ComboBox id="quick-billing-state" value={values.billing_state} options={states} allowCustom placeholder="Select a state" searchHint="Type a state if it is not in the list." onOpen={() => void loadStates()} onChange={(value) => change('billing_state', value)} />
                   </Field>
                   <Field label="Billing city" htmlFor="quick-billing-city" error={fieldError(error, 'billing_city')}>
-                    <ComboBox id="quick-billing-city" value={values.billing_city} options={billingCities} allowCustom disabled={!values.billing_state} placeholder={values.billing_state ? 'Select a city' : 'Select a billing state first'} searchHint="Type a city if it is not in the list." onChange={(value) => change('billing_city', value)} />
+                    <ComboBox id="quick-billing-city" value={values.billing_city} options={billingCities} allowCustom disabled={!values.billing_state} placeholder={values.billing_state ? 'Select a city' : 'Select a billing state first'} searchHint="Type a city if it is not in the list." onOpen={() => void loadCities(values.billing_state, setBillingCities)} onChange={(value) => change('billing_city', value)} />
                   </Field>
                   <div className="sm:col-span-2">
                     <CheckField
@@ -480,10 +472,10 @@ export function QuickAddDialog({
                         </Field>
                       </div>
                       <Field label="Shipping state" htmlFor="quick-shipping-state" error={fieldError(error, 'shipping_state')}>
-                        <ComboBox id="quick-shipping-state" value={values.shipping_state} options={states} allowCustom placeholder="Select a state" searchHint="Type a state if it is not in the list." onChange={(value) => change('shipping_state', value)} />
+                        <ComboBox id="quick-shipping-state" value={values.shipping_state} options={states} allowCustom placeholder="Select a state" searchHint="Type a state if it is not in the list." onOpen={() => void loadStates()} onChange={(value) => change('shipping_state', value)} />
                       </Field>
                       <Field label="Shipping city" htmlFor="quick-shipping-city" error={fieldError(error, 'shipping_city')}>
-                        <ComboBox id="quick-shipping-city" value={values.shipping_city} options={shippingCities} allowCustom disabled={!values.shipping_state} placeholder={values.shipping_state ? 'Select a city' : 'Select a shipping state first'} searchHint="Type a city if it is not in the list." onChange={(value) => change('shipping_city', value)} />
+                        <ComboBox id="quick-shipping-city" value={values.shipping_city} options={shippingCities} allowCustom disabled={!values.shipping_state} placeholder={values.shipping_state ? 'Select a city' : 'Select a shipping state first'} searchHint="Type a city if it is not in the list." onOpen={() => void loadCities(values.shipping_state, setShippingCities)} onChange={(value) => change('shipping_city', value)} />
                       </Field>
                     </>
                   )}
@@ -530,10 +522,9 @@ function quickAddErrors(catalog: QuickCatalog, values: Record<string, string>): 
     return local
   }
   if (catalog === 'locations') {
-    if (!values.state.trim()) local.state = 'Select a state.'
-    if (!values.city.trim()) local.city = 'Select a city.'
-    if (!values.address.trim()) local.address = 'Enter the full address.'
-    if (!values.name.trim()) local.name = 'Enter an alias name.'
+    if (![values.state, values.city, values.address].some((value) => value.trim())) {
+      local.city = 'Enter a state, city, or address.'
+    }
     return local
   }
   if ((catalog === 'subcategories' || catalog === 'product-types') && !values.category_id) {
@@ -541,9 +532,6 @@ function quickAddErrors(catalog: QuickCatalog, values: Record<string, string>): 
   }
   if (catalog === 'product-types' && !values.subcategory_id) local.subcategory_id = 'Select a subcategory.'
   if (catalog !== 'product-types' && !values.name.trim()) local.name = 'Enter a name.'
-  if (catalog === 'projects' && !values.code.trim()) {
-    local.code = 'Enter a code.'
-  }
   if ((catalog === 'customers' || catalog === 'end-customers') && values.email.trim() && !validEmail(values.email)) {
     local.email = 'Enter a valid email address.'
   }
@@ -569,10 +557,9 @@ function payloadFor(catalog: QuickCatalog, values: Record<string, string>): Reco
   }
   if (catalog === 'locations') {
     return {
-      name: values.name.trim(),
-      state: values.state.trim(),
-      city: values.city.trim(),
-      address: values.address.trim(),
+      state: values.state.trim() || null,
+      city: values.city.trim() || null,
+      address: values.address.trim() || null,
       status: 'active',
     }
   }
@@ -611,7 +598,6 @@ function payloadFor(catalog: QuickCatalog, values: Record<string, string>): Reco
   if (catalog === 'projects') {
     return {
       name: values.name.trim(),
-      code: values.code.trim(),
       status: 'active',
     }
   }

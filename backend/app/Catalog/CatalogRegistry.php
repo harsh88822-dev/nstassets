@@ -31,18 +31,43 @@ class CatalogRegistry
     public static function all(): array
     {
         return [
-            'projects' => self::simple(Project::class, 'projects', ['name', 'code'], [
-                'name' => ['required', 'string', 'max:255'],
-                'code' => ['required', 'string', 'max:255'],
-                'description' => ['nullable', 'string'],
-                'status' => ['required', Rule::in(['active', 'inactive'])],
-            ], [
-                'contracts' => fn (Project $record) => ReferenceGuard::count('contracts', 'project_id', $record->id),
-                'assets' => fn (Project $record) => ReferenceGuard::count('assets', 'project_id', $record->id),
-                'SAAS subscriptions' => fn (Project $record) => ReferenceGuard::count('saas_subscriptions', 'project_id', $record->id),
-                'customer POs' => fn (Project $record) => ReferenceGuard::count('customer_pos', 'project_id', $record->id),
-                'user access' => fn (Project $record) => ReferenceGuard::count('user_projects', 'project_id', $record->id, false),
-            ], unique: ['code' => 'projects']),
+            'projects' => [
+                'model' => Project::class,
+                'permission' => 'projects',
+                'search' => ['name', 'code'],
+                'with' => [],
+                'filters' => [],
+                'references' => [
+                    'contracts' => fn (Project $record) => ReferenceGuard::count('contracts', 'project_id', $record->id),
+                    'assets' => fn (Project $record) => ReferenceGuard::count('assets', 'project_id', $record->id),
+                    'SAAS subscriptions' => fn (Project $record) => ReferenceGuard::count('saas_subscriptions', 'project_id', $record->id),
+                    'customer POs' => fn (Project $record) => ReferenceGuard::count('customer_pos', 'project_id', $record->id),
+                    'user access' => fn (Project $record) => ReferenceGuard::count('user_projects', 'project_id', $record->id, false),
+                ],
+                'rules' => fn (Request $request, ?Model $record) => [
+                    'name' => ['required', 'string', 'max:255'],
+                    'code' => ['nullable', 'string', 'max:255', Rule::unique('projects', 'code')->whereNull('deleted_at')->ignore($record)],
+                    'description' => ['nullable', 'string'],
+                    'status' => ['required', Rule::in(['active', 'inactive'])],
+                ],
+                'prepare' => function (array $data, ?Model $record): array {
+                    $code = trim((string) ($data['code'] ?? ''));
+                    if ($code === '' && $record) {
+                        $code = (string) $record->getAttribute('code');
+                    }
+                    if ($code === '') {
+                        $next = 1;
+                        do {
+                            $code = 'PRJ-'.str_pad((string) $next, 6, '0', STR_PAD_LEFT);
+                            $next++;
+                        } while (Project::query()->withoutGlobalScopes()->where('code', $code)->exists());
+                    }
+                    $data['code'] = $code;
+                    $data['name'] = trim((string) $data['name']);
+
+                    return $data;
+                },
+            ],
             'categories' => self::simple(Category::class, 'categories', ['name'], [
                 'name' => ['required', 'string', 'max:255'],
                 'description' => ['nullable', 'string'],
@@ -114,17 +139,22 @@ class CatalogRegistry
                     'user access' => fn (Location $record) => ReferenceGuard::count('user_locations', 'location_id', $record->id, false),
                 ],
                 'rules' => fn (Request $request, ?Model $record) => [
-                    'name' => ['required', 'string', 'max:255'],
-                    'state' => ['required', 'string', 'max:255'],
-                    'city' => ['required', 'string', 'max:255'],
-                    'address' => ['required', 'string'],
+                    'name' => ['nullable', 'string', 'max:255'],
+                    'state' => ['nullable', 'string', 'max:255'],
+                    'city' => ['nullable', 'string', 'max:255'],
+                    'address' => ['nullable', 'string'],
                     'status' => ['required', Rule::in(['active', 'inactive'])],
                 ],
                 'prepare' => function (array $data, ?Model $record): array {
-                    $data['name'] = trim($data['name']);
-                    $data['state'] = trim($data['state']);
-                    $data['city'] = trim($data['city']);
-                    $data['address'] = trim($data['address']);
+                    $data['state'] = self::nullableTrim($data['state'] ?? null);
+                    $data['city'] = self::nullableTrim($data['city'] ?? null);
+                    $data['address'] = self::nullableTrim($data['address'] ?? null);
+                    if ($data['state'] === null && $data['city'] === null && $data['address'] === null) {
+                        throw ValidationException::withMessages([
+                            'city' => 'Enter a state, city, or address.',
+                        ]);
+                    }
+                    $data['name'] = Location::labelFromParts($data['address'], $data['city'], $data['state']);
                     $data['type'] = $record?->type ?: 'site';
                     $data['parent_id'] = $record?->parent_id;
 
@@ -403,6 +433,18 @@ class CatalogRegistry
                 return self::prepareParty($data, $record, $model);
             },
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  class-string<Model>  $model
+     * @return array<string, mixed>
+     */
+    private static function nullableTrim(mixed $value): ?string
+    {
+        $text = trim((string) $value);
+
+        return $text === '' ? null : $text;
     }
 
     /**

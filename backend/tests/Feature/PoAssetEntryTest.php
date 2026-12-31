@@ -91,10 +91,22 @@ class PoAssetEntryTest extends TestCase
         ])->assertCreated()->json('data');
 
         $this->assertSame(1, $saved['created']);
-        $this->assertSame('Enter the MAC address.', $saved['errors']['rows.'.$item.'.2.mac_address']);
+        $this->assertSame('Select a location.', $saved['errors']['rows.'.$item.'.2.location_id']);
         $this->assertTrue($saved['sheet']['rows'][0]['saved']);
         $this->assertFalse($saved['sheet']['rows'][1]['saved']);
         $this->assertSame('SN-PO-2', $saved['sheet']['rows'][1]['serial_number']);
+
+        $optional = $this->postJson('/api/v1/po-assets/'.$po['id'], [
+            'rows' => [[
+                'customer_po_item_id' => $item,
+                'unit_index' => 2,
+                'location_id' => $location->id,
+                'serial_number' => 'SN-PO-2',
+            ]],
+        ])->assertCreated()->json('data');
+        $this->assertSame(1, $optional['created']);
+        $this->assertNull($optional['sheet']['rows'][1]['mac_address']);
+        $this->assertNull($optional['sheet']['rows'][1]['warranty_start']);
 
         $this->postJson('/api/v1/po-assets/'.$po['id'], [
             'rows' => [[
@@ -108,7 +120,7 @@ class PoAssetEntryTest extends TestCase
             ]],
         ])->assertCreated()->assertJsonPath('data.created', 0);
 
-        $this->assertSame(1, Asset::query()->where('customer_po_id', $po['id'])->count());
+        $this->assertSame(2, Asset::query()->where('customer_po_id', $po['id'])->count());
         $this->assertEquals(2, $this->getJson('/api/v1/customer-pos/'.$po['id'])->json('data.items.0.qty'));
     }
 

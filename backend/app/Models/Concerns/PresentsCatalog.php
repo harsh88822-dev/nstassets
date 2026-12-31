@@ -31,6 +31,10 @@ trait PresentsCatalog
             $data[$field] = $value instanceof DateTimeInterface ? $value->format('Y-m-d') : $value;
         }
 
+        if (method_exists($this, 'displayLabel')) {
+            $data['name'] = $this->displayLabel();
+        }
+
         foreach ($this->catalogRelations() as $name) {
             if (! $this->relationLoaded($name)) {
                 continue;

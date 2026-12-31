@@ -234,7 +234,7 @@ export function PoReconciliationPanel({
             <Field label="Part code" htmlFor="receipt_item">
               <ComboBox id="receipt_item" value={itemId} options={itemOptions} disabled={Boolean(editing)} placeholder="Select a part code" onChange={(value) => { setItemId(value); setProductId('') }} />
             </Field>
-            <Field label="Additional part code" htmlFor="receipt_product" hint="Use this when the received part code is not on the PO.">
+            <Field label="Additional part code" htmlFor="receipt_product" hint="Use this when the received part code is not on the PO. Remaining PO quantity can also be filled from NST spare.">
               <ComboBox id="receipt_product" value={productId} options={products} disabled={Boolean(editing) || Boolean(itemId)} placeholder="Optional extra part code" onChange={setProductId} />
             </Field>
             <Field label="Received quantity" htmlFor="receipt_qty" required>

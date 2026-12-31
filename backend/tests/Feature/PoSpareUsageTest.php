@@ -92,6 +92,9 @@ class PoSpareUsageTest extends TestCase
         $this->assertSame($secondPo['project_id'], Asset::query()->where('serial_number', 'SN-C')->value('project_id'));
         $this->assertSame(0, $this->getJson('/api/v1/dashboard')->json('spare'));
         $this->assertTrue(collect($bound['sheet']['rows'])->contains(fn (array $row) => ($row['serial_number'] ?? null) === 'SN-C' && $row['bound_spare'] === true));
+        $this->assertCount(1, collect($bound['sheet']['rows'])->where('bound_spare', false));
+        $this->assertEquals(1, $bound['reconciliation']['summary']['customer_owned']);
+        $this->assertEquals(1, $bound['reconciliation']['summary']['nst_owned']);
 
         $origin = $this->getJson('/api/v1/po-assets/'.$firstPo['id'])->assertOk()->json('data.rows.2');
         $this->assertTrue($origin['bound_away']);
@@ -101,6 +104,73 @@ class PoSpareUsageTest extends TestCase
         ])->assertOk();
         $this->assertSame('installed', Asset::query()->where('serial_number', 'SN-C')->value('usage_status'));
         $this->assertSame(1, Asset::query()->where('serial_number', 'SN-C')->count());
+    }
+
+    public function test_remaining_po_quantity_is_filled_from_spare_without_extra_received_rows(): void
+    {
+        $this->signIn($this->userWithRole('admin'));
+        $location = Location::query()->create(['type' => 'country', 'name' => 'India', 'status' => 'active']);
+        $product = $this->productType();
+        [$stockPo, $stockItem] = $this->order('PO-SPARE-STOCK', 'Stock', $product, 2);
+        [$newPo, $newItem] = $this->order('PO-SPARE-NEW', 'Site', $product, 4);
+
+        $this->postJson('/api/v1/po-assets/'.$stockPo['id'].'/receipts', [
+            'customer_po_item_id' => $stockItem,
+            'received_qty' => 3,
+        ])->assertCreated();
+        $this->postJson('/api/v1/po-assets/'.$stockPo['id'], [
+            'rows' => [
+                $this->unit($stockItem, 1, $location->id, 'SN-SPARE-1', 'aa:bb:cc:dd:ee:11'),
+                $this->unit($stockItem, 2, $location->id, 'SN-SPARE-2', 'aa:bb:cc:dd:ee:12'),
+                $this->unit($stockItem, 3, $location->id, 'SN-SPARE-3', 'aa:bb:cc:dd:ee:13'),
+            ],
+        ])->assertCreated();
+        $stockAssets = Asset::query()->where('customer_po_id', $stockPo['id'])->orderBy('po_unit_index')->get();
+        $this->putJson('/api/v1/po-assets/'.$stockPo['id'].'/usage', [
+            'rows' => [
+                ['asset_id' => $stockAssets[0]->id, 'usage_status' => 'spare'],
+                ['asset_id' => $stockAssets[1]->id, 'usage_status' => 'spare'],
+                ['asset_id' => $stockAssets[2]->id, 'usage_status' => 'spare'],
+            ],
+        ])->assertOk();
+
+        $this->postJson('/api/v1/po-assets/'.$newPo['id'].'/receipts', [
+            'customer_po_item_id' => $newItem,
+            'received_qty' => 2,
+        ])->assertCreated();
+
+        $sheet = $this->getJson('/api/v1/po-assets/'.$newPo['id'])->assertOk()->json('data');
+        $this->assertCount(2, $sheet['rows']);
+        $this->assertEquals(2, $sheet['reconciliation']['summary']['missing_qty']);
+        $available = $this->getJson('/api/v1/po-assets/'.$newPo['id'].'/spares')->assertOk()->json('data.0');
+        $this->assertEquals(2, $available['remaining_qty']);
+        $this->assertSame(3, $available['spare_count']);
+
+        $this->postJson('/api/v1/po-assets/'.$newPo['id'].'/spares', [
+            'customer_po_item_id' => $newItem,
+            'asset_ids' => [$stockAssets[0]->id, $stockAssets[1]->id],
+            'location_id' => $location->id,
+        ])->assertOk();
+
+        $bound = $this->getJson('/api/v1/po-assets/'.$newPo['id'])->assertOk()->json('data');
+        $this->assertCount(4, $bound['rows']);
+        $this->assertCount(2, collect($bound['rows'])->where('bound_spare', false));
+        $this->assertCount(2, collect($bound['rows'])->where('bound_spare', true));
+        $this->assertEquals(4, $bound['reconciliation']['summary']['po_qty']);
+        $this->assertEquals(2, $bound['reconciliation']['summary']['received_qty']);
+        $this->assertEquals(2, $bound['reconciliation']['summary']['bound_spare_qty']);
+        $this->assertEquals(0, $bound['reconciliation']['summary']['missing_qty']);
+        $this->assertEquals(0, $bound['reconciliation']['summary']['additional_qty']);
+        $this->assertEquals(2, $bound['reconciliation']['summary']['customer_owned']);
+        $this->assertEquals(2, $bound['reconciliation']['summary']['nst_owned']);
+        $this->assertEquals(4, $this->getJson('/api/v1/customer-pos/'.$newPo['id'])->json('data.items.0.qty'));
+
+        $this->postJson('/api/v1/po-assets/'.$newPo['id'].'/spares', [
+            'customer_po_item_id' => $newItem,
+            'asset_ids' => [$stockAssets[2]->id],
+        ])->assertUnprocessable()->assertJsonValidationErrors(['asset_ids']);
+        $this->assertEquals(0, $this->getJson('/api/v1/po-assets/'.$newPo['id'].'/spares')->json('data.0.remaining_qty'));
+        $this->assertCount(4, $this->getJson('/api/v1/po-assets/'.$newPo['id'])->json('data.rows'));
     }
 
     /**

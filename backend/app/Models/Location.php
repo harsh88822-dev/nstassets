@@ -30,6 +30,36 @@ class Location extends Model
         return ['parent_id', 'type', 'name', 'state', 'city', 'code', 'address', 'status'];
     }
 
+    public function displayLabel(): string
+    {
+        $label = self::labelFromParts($this->address, $this->city, $this->state);
+
+        return $label !== '' ? $label : (string) $this->name;
+    }
+
+    public static function labelFromParts(mixed $address, mixed $city, mixed $state): string
+    {
+        $parts = [];
+        foreach ([$address, $city, $state] as $part) {
+            $part = trim((string) $part);
+            if ($part === '') {
+                continue;
+            }
+            $tokens = [];
+            foreach ($parts as $existing) {
+                foreach (explode(',', $existing) as $token) {
+                    $tokens[] = mb_strtolower(trim($token));
+                }
+            }
+            if (in_array(mb_strtolower($part), $tokens, true)) {
+                continue;
+            }
+            $parts[] = $part;
+        }
+
+        return implode(', ', $parts);
+    }
+
     public function catalogRelations(): array
     {
         return ['parent'];

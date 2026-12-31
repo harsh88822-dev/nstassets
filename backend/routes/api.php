@@ -9,6 +9,7 @@ use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CustomerPoController;
 use App\Http\Controllers\PoAssetEntryController;
 use App\Http\Controllers\PoReconciliationController;
+use App\Http\Controllers\ProductImportController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\LocationPlaceController;
 use App\Http\Controllers\PreferenceController;
@@ -98,6 +99,9 @@ Route::prefix('v1')->group(function () {
         Route::delete('customer-pos/{customerPo}', [CustomerPoController::class, 'destroy'])->whereNumber('customerPo')->middleware('permission:customer-pos,delete');
 
         Route::get('locations/places', [LocationPlaceController::class, 'index']);
+
+        Route::get('product-types/import/template', [ProductImportController::class, 'template'])->middleware('permission:products,create');
+        Route::post('product-types/import', [ProductImportController::class, 'store'])->middleware('permission:products,create');
 
         foreach (array_keys(CatalogRegistry::all()) as $catalog) {
             $permission = CatalogRegistry::get($catalog)['permission'];

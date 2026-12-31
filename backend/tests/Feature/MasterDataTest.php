@@ -38,7 +38,6 @@ class MasterDataTest extends TestCase
         $this->getJson('/api/v1/projects')->assertOk()->assertJsonCount(0, 'data');
         $this->postJson('/api/v1/projects', [
             'name' => 'Tower',
-            'code' => 'TWR',
             'status' => 'active',
         ])->assertForbidden();
     }
@@ -254,27 +253,40 @@ class MasterDataTest extends TestCase
         ])->assertUnprocessable()->assertJsonValidationErrors(['model']);
     }
 
-    public function test_a_location_is_saved_with_state_city_address_and_alias(): void
+    public function test_a_project_can_be_saved_without_a_code(): void
+    {
+        $this->signIn($this->userWithRole('admin'));
+
+        $project = $this->postJson('/api/v1/projects', [
+            'name' => 'Metro site',
+            'status' => 'active',
+        ])->assertCreated()->json('data');
+
+        $this->assertNotSame('', $project['code']);
+        $this->getJson('/api/v1/projects?search=Metro%20site')
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'Metro site');
+    }
+
+    public function test_a_location_is_saved_with_optional_address_and_no_alias(): void
     {
         $admin = $this->userWithRole('admin');
         $this->signIn($admin);
 
         $this->postJson('/api/v1/locations', [
-            'name' => 'Head office',
             'status' => 'active',
-        ])->assertUnprocessable()->assertJsonValidationErrors(['state', 'city', 'address']);
+        ])->assertUnprocessable()->assertJsonValidationErrors(['city']);
 
         $location = $this->postJson('/api/v1/locations', [
-            'name' => 'Head office',
             'state' => 'Gujarat',
             'city' => 'Ahmedabad',
-            'address' => 'SG Highway, Ahmedabad',
             'status' => 'active',
         ])->assertCreated()->json('data');
 
-        $this->assertSame('Head office', $location['name']);
+        $this->assertSame('Ahmedabad, Gujarat', $location['name']);
         $this->assertSame('Gujarat', $location['state']);
         $this->assertSame('Ahmedabad', $location['city']);
+        $this->assertNull($location['address']);
 
         $this->getJson('/api/v1/locations/places?kind=state')
             ->assertOk()
@@ -290,7 +302,21 @@ class MasterDataTest extends TestCase
 
         $this->getJson('/api/v1/locations?dropdown=1')
             ->assertOk()
-            ->assertJsonPath('data.0.name', 'Head office');
+            ->assertJsonPath('data.0.name', 'Ahmedabad, Gujarat');
+
+        \App\Models\Location::query()->create([
+            'name' => 'Head office',
+            'state' => 'Gujarat',
+            'city' => 'Ahmedabad',
+            'address' => 'SG Highway',
+            'type' => 'site',
+            'status' => 'active',
+        ]);
+
+        $this->getJson('/api/v1/locations?dropdown=1')
+            ->assertOk()
+            ->assertJsonFragment(['name' => 'SG Highway, Ahmedabad, Gujarat'])
+            ->assertJsonMissing(['name' => 'Head office']);
     }
 
     public function test_contracts_are_filtered_by_customer_and_models_by_manufacturer(): void
