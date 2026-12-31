@@ -13,7 +13,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportService
 {
-    public function __construct(private readonly PoQuantityService $quantities) {}
+    public function __construct(private readonly PoReconciliationService $reconciliation) {}
 
     /**
      * @return list<array{key: string, title: string, description: string, kind: string}>
@@ -22,9 +22,9 @@ class ReportService
     {
         return [
             [
-                'key' => 'po-quantity',
-                'title' => 'PO quantity',
-                'description' => 'Customer PO quantity against vendor orders and receipts, including shortfall, extra receipts, and lines with no vendor order.',
+                'key' => 'po-reconciliation',
+                'title' => 'PO reconciliation',
+                'description' => 'PO quantity against received, missing, and additional quantities, with customer and NST ownership.',
                 'kind' => 'rows',
             ],
             [
@@ -115,6 +115,47 @@ class ReportService
     }
 
     /**
+     * @return array{columns: list<array{key: string, label: string}>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
+     */
+    private function poReconciliation(Request $request, User $actor): array
+    {
+        $filters = $this->filters($request);
+        $rows = $this->reconciliation->reportRows($actor, $filters);
+        $summary = $this->reconciliation->dashboard($actor, $filters);
+
+        return [
+            'columns' => [
+                ['key' => 'project', 'label' => 'Project'],
+                ['key' => 'po_number', 'label' => 'PO number'],
+                ['key' => 'customer', 'label' => 'Customer'],
+                ['key' => 'item_name', 'label' => 'Item'],
+                ['key' => 'category', 'label' => 'Category'],
+                ['key' => 'subcategory', 'label' => 'Subcategory'],
+                ['key' => 'make', 'label' => 'Make'],
+                ['key' => 'model', 'label' => 'Model'],
+                ['key' => 'po_qty', 'label' => 'PO quantity'],
+                ['key' => 'received_qty', 'label' => 'Received'],
+                ['key' => 'bound_spare_qty', 'label' => 'Spare used'],
+                ['key' => 'missing_qty', 'label' => 'Missing'],
+                ['key' => 'additional_qty', 'label' => 'Additional'],
+                ['key' => 'ownership', 'label' => 'Ownership'],
+                ['key' => 'status', 'label' => 'Status'],
+                ['key' => 'remarks', 'label' => 'Remarks'],
+            ],
+            'rows' => $rows,
+            'summary' => [
+                'po_qty' => $summary['po_qty'],
+                'received_qty' => $summary['received_qty'],
+                'bound_spare_qty' => $summary['bound_spare_qty'],
+                'missing_qty' => $summary['missing_qty'],
+                'additional_qty' => $summary['additional_qty'],
+                'customer_owned' => $summary['customer_owned'],
+                'nst_owned' => $summary['nst_owned'],
+            ],
+        ];
+    }
+
+    /**
      * @return array{meta: array<string, mixed>, columns: list<array{key: string, label: string}>, rows: list<array<string, mixed>>, summary?: array<string, mixed>}
      */
     public function run(string $type, Request $request, User $actor, bool $forExport = false): array
@@ -127,7 +168,7 @@ class ReportService
         $view = ($filters['view'] ?? $defaultView) === 'units' ? 'units' : 'summary';
 
         $result = match ($type) {
-            'po-quantity' => $this->quantities->report($filters, $request, $actor, $forExport),
+            'po-reconciliation' => $this->poReconciliation($request, $actor),
             'inventory' => $this->inventory($base, $request, $forExport),
             'product-stock' => $view === 'summary'
                 ? $this->productStock($base)
@@ -276,7 +317,7 @@ class ReportService
             'title' => $definition['title'],
             'description' => $definition['description'],
             'kind' => $definition['kind'],
-            'view' => in_array($type, ['po-quantity', 'inventory', 'register', 'warranty', 'exceptions'], true) ? null : $view,
+            'view' => in_array($type, ['po-reconciliation', 'inventory', 'register', 'warranty', 'exceptions'], true) ? null : $view,
             'filters' => $filters,
             'generated_at' => now()->toIso8601String(),
         ]];
@@ -344,6 +385,10 @@ class ReportService
             'warranty' => ['nullable', 'in:attention,expired,expiring,active,none'],
             'days' => ['nullable', 'integer', 'min:1', 'max:365'],
             'exception' => ['nullable', 'in:missing_warranty,missing_purchase,missing_customer,serial_override'],
+            'customer_po_id' => ['nullable', 'integer', 'exists:customer_pos,id'],
+            'party_id' => ['nullable', 'integer', 'exists:customers,id'],
+            'ownership' => ['nullable', 'in:customer,nst,missing'],
+            'reconciliation_status' => ['nullable', 'in:pending,partially_received,fully_received,over_received,reconciled'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);

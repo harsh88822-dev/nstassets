@@ -6,6 +6,7 @@ import QRCode from 'qrcode'
 import { PageActionBar } from '@/components/action-bar'
 import { DatePicker } from '@/components/date-picker'
 import { LookupCombo, QuickAddDialog, contractName } from '@/components/quick-add'
+import { OwnershipPill } from '@/components/record-list'
 import { Button, ButtonLink, ComboBox, DetailList, Field, FormActions, FormAlert, FormCard, FormGrid, FormPage, FormSection, Input, Note, Textarea } from '@/components/ui'
 import { ApiError, api, ensureCsrf, fieldError, reportFormError, validationError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -24,6 +25,8 @@ type AssetDetail = {
   project_id: number | null
   location_id: number | null
   customer_id: number | null
+  ownership?: string | null
+  usage_status?: string | null
   contract_id: number | null
   assigned_to: number | null
   asset_status_id: number
@@ -422,6 +425,8 @@ export function AssetFormPage() {
               <FormSection title="Asset information">
                 <DetailList items={[
                   { label: 'Asset ID', value: record.asset_code },
+                  { label: 'Ownership', value: <OwnershipPill ownership={record.ownership} /> },
+                  { label: 'Usage', value: record.usage_status === 'spare' ? 'Spare' : record.usage_status === 'installed' || record.usage_status === 'pending' ? 'Installed' : '—' },
                   { label: 'Status', value: record.status?.name },
                   { label: 'Description', value: record.description },
                   { label: 'Remarks', value: record.remarks },

@@ -27,6 +27,8 @@ class Asset extends Model
         'model_id',
         'location_id',
         'customer_id',
+        'ownership',
+        'usage_status',
         'contract_id',
         'asset_status_id',
         'assigned_to',
@@ -76,6 +78,16 @@ class Asset extends Model
     public function rmas(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(AssetRma::class);
+    }
+
+    public function spareBinding(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(PoSpareBinding::class);
+    }
+
+    public function customerPo(): BelongsTo
+    {
+        return $this->belongsTo(CustomerPo::class);
     }
 
     public function productType(): BelongsTo

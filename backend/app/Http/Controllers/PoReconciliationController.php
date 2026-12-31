@@ -1,0 +1,120 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\CustomerPo;
+use App\Models\PoReceiptEntry;
+use App\Models\User;
+use App\Services\ActivityLogger;
+use App\Services\PoReconciliationService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class PoReconciliationController extends Controller
+{
+    public function __construct(
+        private readonly PoReconciliationService $reconciliation,
+        private readonly ActivityLogger $activity,
+    ) {}
+
+    public function show(Request $request, int $customerPo): JsonResponse
+    {
+        return response()->json([
+            'data' => $this->reconciliation->summary($this->find($request, $customerPo)),
+        ]);
+    }
+
+    public function store(Request $request, int $customerPo): JsonResponse
+    {
+        $validated = $request->validate([
+            'customer_po_item_id' => ['nullable', 'integer'],
+            'product_type_id' => ['nullable', 'integer', 'exists:product_types,id'],
+            'received_qty' => ['required', 'numeric', 'gt:0'],
+            'remarks' => ['nullable', 'string', 'max:2000'],
+        ], [
+            'received_qty.required' => 'Enter the received quantity.',
+            'received_qty.gt' => 'Received quantity must be greater than zero.',
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+        $po = $this->find($request, $customerPo);
+        $summary = $this->reconciliation->addReceipt($po, $validated, $user);
+        $this->activity->log('created', 'po-assets', $po->id, null, [
+            'received_qty' => $validated['received_qty'],
+            'customer_po_item_id' => $validated['customer_po_item_id'] ?? null,
+        ]);
+
+        return response()->json(['data' => $summary], 201);
+    }
+
+    public function update(Request $request, int $customerPo, int $receipt): JsonResponse
+    {
+        $validated = $request->validate([
+            'received_qty' => ['required', 'numeric', 'gt:0'],
+            'remarks' => ['nullable', 'string', 'max:2000'],
+        ], [
+            'received_qty.gt' => 'Received quantity must be greater than zero.',
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+        $po = $this->find($request, $customerPo);
+        $entry = PoReceiptEntry::query()->where('customer_po_id', $po->id)->findOrFail($receipt);
+        $before = ['received_qty' => $entry->received_qty, 'remarks' => $entry->remarks];
+        $summary = $this->reconciliation->updateReceipt($po, $entry, $validated, $user);
+        $this->activity->log('updated', 'po-assets', $po->id, $before, $validated);
+
+        return response()->json(['data' => $summary]);
+    }
+
+    public function destroy(Request $request, int $customerPo, int $receipt): JsonResponse
+    {
+        $po = $this->find($request, $customerPo);
+        $entry = PoReceiptEntry::query()->where('customer_po_id', $po->id)->findOrFail($receipt);
+        $summary = $this->reconciliation->deleteReceipt($po, $entry);
+        $this->activity->log('deleted', 'po-assets', $po->id, [
+            'received_qty' => $entry->received_qty,
+        ], null);
+
+        return response()->json(['data' => $summary]);
+    }
+
+    public function closeMissing(Request $request, int $customerPo): JsonResponse
+    {
+        $validated = $request->validate([
+            'customer_po_item_id' => ['required', 'integer'],
+            'closed_qty' => ['nullable', 'numeric', 'gt:0'],
+            'remarks' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+        $po = $this->find($request, $customerPo);
+        $summary = $this->reconciliation->closeMissing($po, $validated, $user);
+        $this->activity->log('updated', 'po-assets', $po->id, null, [
+            'closed_missing' => $validated['customer_po_item_id'],
+        ]);
+
+        return response()->json(['data' => $summary]);
+    }
+
+    public function confirm(Request $request, int $customerPo): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $po = $this->find($request, $customerPo);
+        $summary = $this->reconciliation->confirm($po, $user);
+        $this->activity->log('updated', 'po-assets', $po->id, null, ['status' => 'reconciled']);
+
+        return response()->json(['data' => $summary]);
+    }
+
+    private function find(Request $request, int $id): CustomerPo
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return CustomerPo::query()->visibleTo($user)->with('items')->findOrFail($id);
+    }
+}

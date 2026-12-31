@@ -1,0 +1,183 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Asset;
+use App\Models\Category;
+use App\Models\Customer;
+use App\Models\EndCustomer;
+use App\Models\Location;
+use App\Models\Manufacturer;
+use App\Models\ProductType;
+use App\Models\Project;
+use App\Models\Role;
+use App\Models\User;
+use Database\Seeders\ReferenceDataSeeder;
+use Database\Seeders\RoleAndPermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class PoSpareUsageTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed([
+            RoleAndPermissionSeeder::class,
+            ReferenceDataSeeder::class,
+        ]);
+    }
+
+    public function test_saved_serials_are_marked_after_entry_and_spares_can_move_to_a_new_po(): void
+    {
+        $this->signIn($this->userWithRole('admin'));
+        $location = Location::query()->create(['type' => 'country', 'name' => 'India', 'status' => 'active']);
+        $product = $this->productType();
+        [$firstPo, $firstItem] = $this->order('PO-SPARE-1', 'Alpha', $product, 2);
+        [$secondPo, $secondItem] = $this->order('PO-SPARE-2', 'Beta', $product, 2);
+
+        $this->postJson('/api/v1/po-assets/'.$firstPo['id'].'/receipts', [
+            'customer_po_item_id' => $firstItem,
+            'received_qty' => 3,
+        ])->assertCreated();
+
+        $saved = $this->postJson('/api/v1/po-assets/'.$firstPo['id'], [
+            'rows' => [
+                $this->unit($firstItem, 1, $location->id, 'SN-A', 'aa:bb:cc:dd:ee:01'),
+                $this->unit($firstItem, 2, $location->id, 'SN-B', 'aa:bb:cc:dd:ee:02'),
+                $this->unit($firstItem, 3, $location->id, 'SN-C', 'aa:bb:cc:dd:ee:03'),
+            ],
+        ])->assertCreated()->json('data');
+
+        $this->assertSame(3, $saved['created']);
+        $this->assertSame('installed', $saved['sheet']['rows'][0]['usage_status']);
+        $this->assertSame('installed', Asset::query()->where('serial_number', 'SN-C')->value('usage_status'));
+
+        $assets = Asset::query()->where('customer_po_id', $firstPo['id'])->orderBy('po_unit_index')->get();
+        $marked = $this->putJson('/api/v1/po-assets/'.$firstPo['id'].'/usage', [
+            'rows' => [
+                ['asset_id' => $assets[2]->id, 'usage_status' => 'spare'],
+            ],
+        ])->assertOk()->json('data.sheet');
+
+        $this->assertSame('installed', $marked['rows'][0]['usage_status']);
+        $this->assertSame('spare', $marked['rows'][2]['usage_status']);
+        $this->assertSame('nst', Asset::query()->where('serial_number', 'SN-C')->value('ownership'));
+        $this->assertSame(1, $this->getJson('/api/v1/dashboard')->json('spare'));
+
+        $available = $this->getJson('/api/v1/po-assets/'.$secondPo['id'].'/spares')->assertOk()->json('data.0');
+        $this->assertSame(1, $available['spare_count']);
+        $this->assertSame('SN-C', $available['spares'][0]['serial_number']);
+
+        $this->postJson('/api/v1/po-assets/'.$secondPo['id'].'/receipts', [
+            'customer_po_item_id' => $secondItem,
+            'received_qty' => 1,
+        ])->assertCreated();
+
+        $before = $this->getJson('/api/v1/po-assets/'.$secondPo['id'].'/reconciliation')->assertOk()->json('data');
+        $this->assertEquals(1, $before['summary']['missing_qty']);
+
+        $bound = $this->postJson('/api/v1/po-assets/'.$secondPo['id'].'/spares', [
+            'customer_po_item_id' => $secondItem,
+            'asset_ids' => [$assets[2]->id],
+            'location_id' => $location->id,
+        ])->assertOk()->json('data');
+
+        $this->assertEquals(0, $bound['reconciliation']['summary']['missing_qty']);
+        $this->assertEquals(1, $bound['reconciliation']['summary']['bound_spare_qty']);
+        $this->assertEquals(2, $this->getJson('/api/v1/customer-pos/'.$secondPo['id'])->json('data.items.0.qty'));
+        $this->assertSame('installed', Asset::query()->where('serial_number', 'SN-C')->value('usage_status'));
+        $this->assertSame($secondPo['project_id'], Asset::query()->where('serial_number', 'SN-C')->value('project_id'));
+        $this->assertSame(0, $this->getJson('/api/v1/dashboard')->json('spare'));
+        $this->assertTrue(collect($bound['sheet']['rows'])->contains(fn (array $row) => ($row['serial_number'] ?? null) === 'SN-C' && $row['bound_spare'] === true));
+
+        $origin = $this->getJson('/api/v1/po-assets/'.$firstPo['id'])->assertOk()->json('data.rows.2');
+        $this->assertTrue($origin['bound_away']);
+
+        $this->putJson('/api/v1/po-assets/'.$secondPo['id'].'/usage', [
+            'rows' => [['asset_id' => $assets[2]->id, 'usage_status' => 'installed']],
+        ])->assertOk();
+        $this->assertSame('installed', Asset::query()->where('serial_number', 'SN-C')->value('usage_status'));
+        $this->assertSame(1, Asset::query()->where('serial_number', 'SN-C')->count());
+    }
+
+    /**
+     * @return array{0: array<string, mixed>, 1: int}
+     */
+    private function order(string $poNumber, string $projectName, ProductType $product, int $qty): array
+    {
+        $customer = Customer::query()->first() ?? Customer::query()->create(['name' => 'CPWD', 'code' => 'CPWD', 'status' => 'active']);
+        $endCustomer = EndCustomer::query()->first() ?? EndCustomer::query()->create(['name' => 'Site', 'code' => 'SITE', 'status' => 'active']);
+        $project = Project::query()->create(['name' => $projectName, 'code' => strtoupper(substr($projectName, 0, 3)), 'status' => 'active']);
+
+        $po = $this->postJson('/api/v1/customer-pos', [
+            'purchase_order_number' => $poNumber,
+            'purchase_order_date' => '2026-12-22',
+            'customer_id' => $customer->id,
+            'end_customer_id' => $endCustomer->id,
+            'project_id' => $project->id,
+            'items' => [[
+                'product_type_id' => $product->id,
+                'active_passive' => 'active',
+                'qty' => $qty,
+                'unit_price' => 100,
+            ]],
+        ])->assertCreated()->json('data');
+
+        return [$po, $po['items'][0]['id']];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function unit(int $item, int $index, int $locationId, string $serial, string $mac): array
+    {
+        return [
+            'customer_po_item_id' => $item,
+            'unit_index' => $index,
+            'location_id' => $locationId,
+            'serial_number' => $serial,
+            'mac_address' => $mac,
+            'warranty_start' => '2026-01-01',
+            'warranty_end' => '2027-01-01',
+        ];
+    }
+
+    private function productType(): ProductType
+    {
+        $category = Category::query()->create(['name' => 'Network', 'status' => 'active']);
+        $subcategory = $category->subcategories()->create(['name' => 'AP', 'status' => 'active']);
+        $manufacturer = Manufacturer::query()->create(['name' => 'Cisco', 'status' => 'active']);
+        $model = $manufacturer->equipmentModels()->create(['name' => 'CW9176', 'status' => 'active']);
+
+        return ProductType::query()->create([
+            'product_number' => 'PRD-000902',
+            'name' => 'Access Point',
+            'category_id' => $category->id,
+            'subcategory_id' => $subcategory->id,
+            'manufacturer_id' => $manufacturer->id,
+            'model_id' => $model->id,
+            'status' => 'active',
+        ]);
+    }
+
+    private function signIn(User $user): void
+    {
+        $this->app['auth']->forgetGuards();
+        $this->postJson('/api/v1/auth/login', [
+            'email' => $user->email,
+            'password' => 'password',
+        ])->assertOk();
+    }
+
+    private function userWithRole(string $slug): User
+    {
+        $user = User::factory()->create();
+        $role = Role::query()->where('slug', $slug)->firstOrFail();
+        $user->roles()->attach($role->id);
+
+        return $user;
+    }
+}

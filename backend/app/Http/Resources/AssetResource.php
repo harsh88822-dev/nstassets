@@ -25,6 +25,8 @@ class AssetResource extends JsonResource
             'project_id' => $this->project_id,
             'location_id' => $this->location_id,
             'customer_id' => $this->customer_id,
+            'ownership' => $this->ownership,
+            'usage_status' => $this->usage_status,
             'contract_id' => $this->contract_id,
             'assigned_to' => $this->assigned_to,
             'asset_status_id' => $this->asset_status_id,

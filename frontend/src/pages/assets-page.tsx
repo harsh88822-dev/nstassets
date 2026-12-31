@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { inactiveRowClass, isInactiveValue, RecordList, RowActions, rmaRowClass, StatusPill } from '@/components/record-list'
+import { inactiveRowClass, isInactiveValue, nstRowClass, OwnershipPill, RecordList, RowActions, rmaRowClass, StatusPill } from '@/components/record-list'
 import { Button, ButtonLink, Note } from '@/components/ui'
 import { ApiError, api, apiUrl, ensureCsrf } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -13,6 +13,8 @@ type AssetRow = {
   asset_code: string
   product_name: string | null
   product_number: string | null
+  ownership?: string | null
+  usage_status?: string | null
   serial_number: string | null
   location: Option | null
   status: Option | null
@@ -208,6 +210,8 @@ export function AssetsPage() {
           columns={[
             { key: 'asset_code', label: 'Asset ID', value: (row) => row.asset_code },
             { key: 'product', label: 'Product', value: (row) => row.product_name ?? '—' },
+            { key: 'ownership', label: 'Ownership', value: (row) => <OwnershipPill ownership={row.ownership} /> },
+            { key: 'usage', label: 'Usage', value: (row) => row.usage_status === 'spare' ? 'Spare' : row.usage_status === 'installed' || row.usage_status === 'pending' ? 'Installed' : '—' },
             {
               key: 'serial',
               label: 'Serial',
@@ -229,6 +233,7 @@ export function AssetsPage() {
           rowClassName={(row) => {
             if (row.rma_replaced) return rmaRowClass
             if (isInactiveValue(row.status?.name)) return inactiveRowClass
+            if (row.ownership === 'nst') return nstRowClass
             return undefined
           }}
           actions={(row) => (

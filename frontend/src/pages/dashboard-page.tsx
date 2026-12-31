@@ -26,10 +26,19 @@ type ExpiryUnit = RecentUnit & {
 
 type DashboardResponse = {
   total: number
+  spare?: number
   statuses: StatusCount[]
   warranties: { expired: number; expiring_90: number; attention: number }
   expiry: ExpiryUnit[]
   recent: RecentUnit[]
+  reconciliation?: {
+    po_qty: number
+    received_qty: number
+    missing_qty: number
+    additional_qty: number
+    customer_owned: number
+    nst_owned: number
+  } | null
 }
 
 function warrantyLabel(status: string): string {
@@ -109,10 +118,37 @@ export function DashboardPage() {
               </span>
             </Link>
           )}
+          {data.reconciliation && (
+            <section className="mt-6">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-medium text-ink">PO reconciliation</h2>
+                <Link to="/reports/po-reconciliation" className="text-sm text-ink underline-offset-4 hover:underline">View report</Link>
+              </div>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {[
+                  ['PO quantity', data.reconciliation.po_qty],
+                  ['Received', data.reconciliation.received_qty],
+                  ['Missing', data.reconciliation.missing_qty],
+                  ['Additional', data.reconciliation.additional_qty],
+                  ['Customer property', data.reconciliation.customer_owned],
+                  ['NST property', data.reconciliation.nst_owned],
+                ].map(([label, value]) => (
+                  <article key={String(label)} className="rounded-xl border border-line bg-card px-4 py-3">
+                    <p className="text-sm text-muted">{label}</p>
+                    <p className={`mt-1 text-2xl font-semibold tabular-nums ${label === 'NST property' && Number(value) > 0 ? 'text-[#8a5a12]' : 'text-ink'}`}>{Number(value).toLocaleString()}</p>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
           <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <article className="rounded-xl border border-line bg-card px-4 py-4">
               <p className="text-sm text-muted">Total units</p>
               <p className="mt-2 text-3xl font-semibold text-ink tabular-nums">{data.total.toLocaleString()}</p>
+            </article>
+            <article className="rounded-xl border border-line bg-card px-4 py-4">
+              <p className="text-sm text-muted">NST spare</p>
+              <p className="mt-2 text-3xl font-semibold text-ink tabular-nums">{(data.spare ?? 0).toLocaleString()}</p>
             </article>
             {data.statuses.map((status) => (
               <article key={status.name} className="rounded-xl border border-line bg-card px-4 py-4">

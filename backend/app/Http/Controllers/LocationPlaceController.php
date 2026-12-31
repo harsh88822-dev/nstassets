@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
-use App\Models\Distributor;
 use App\Models\EndCustomer;
 use App\Models\Location;
 use App\Support\IndiaCities;
@@ -16,7 +15,7 @@ class LocationPlaceController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        if (! $user?->hasPermission('locations', 'view') && ! $user?->hasPermission('customers', 'view') && ! $user?->hasPermission('end-customers', 'view') && ! $user?->hasPermission('distributors', 'view')) {
+        if (! $user?->hasPermission('locations', 'view') && ! $user?->hasPermission('customers', 'view') && ! $user?->hasPermission('end-customers', 'view')) {
             abort(403, 'You do not have permission to perform this action.');
         }
 
@@ -48,8 +47,7 @@ class LocationPlaceController extends Controller
             ->merge($this->partyValues(Customer::class, 'billing_state'))
             ->merge($this->partyValues(Customer::class, 'shipping_state'))
             ->merge($this->partyValues(EndCustomer::class, 'billing_state'))
-            ->merge($this->partyValues(EndCustomer::class, 'shipping_state'))
-            ->merge($this->partyValues(Distributor::class, 'billing_state'));
+            ->merge($this->partyValues(EndCustomer::class, 'shipping_state'));
 
         $names = collect(IndiaStates::all());
 
@@ -83,8 +81,7 @@ class LocationPlaceController extends Controller
             ->merge($this->partyCities(Customer::class, 'billing_state', 'billing_city', $state))
             ->merge($this->partyCities(Customer::class, 'shipping_state', 'shipping_city', $state))
             ->merge($this->partyCities(EndCustomer::class, 'billing_state', 'billing_city', $state))
-            ->merge($this->partyCities(EndCustomer::class, 'shipping_state', 'shipping_city', $state))
-            ->merge($this->partyCities(Distributor::class, 'billing_state', 'billing_city', $state));
+            ->merge($this->partyCities(EndCustomer::class, 'shipping_state', 'shipping_city', $state));
 
         foreach ($used as $city) {
             $city = trim((string) $city);
@@ -101,7 +98,7 @@ class LocationPlaceController extends Controller
     }
 
     /**
-     * @param  class-string<Customer|Distributor|EndCustomer>  $model
+     * @param  class-string<Customer|EndCustomer>  $model
      * @return \Illuminate\Support\Collection<int, string>
      */
     private function partyValues(string $model, string $column)
@@ -114,7 +111,7 @@ class LocationPlaceController extends Controller
     }
 
     /**
-     * @param  class-string<Customer|Distributor|EndCustomer>  $model
+     * @param  class-string<Customer|EndCustomer>  $model
      * @return \Illuminate\Support\Collection<int, string>
      */
     private function partyCities(string $model, string $stateColumn, string $cityColumn, string $state)

@@ -8,7 +8,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CustomerPoController;
 use App\Http\Controllers\PoAssetEntryController;
-use App\Http\Controllers\VendorOrderController;
+use App\Http\Controllers\PoReconciliationController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\LocationPlaceController;
 use App\Http\Controllers\PreferenceController;
@@ -78,6 +78,16 @@ Route::prefix('v1')->group(function () {
         Route::post('po-assets/{customerPo}/excel', [PoAssetEntryController::class, 'upload'])->whereNumber('customerPo')->middleware('permission:assets,create');
         Route::put('po-assets/{customerPo}/draft', [PoAssetEntryController::class, 'draft'])->whereNumber('customerPo')->middleware('permission:assets,create');
         Route::post('po-assets/{customerPo}', [PoAssetEntryController::class, 'store'])->whereNumber('customerPo')->middleware('permission:assets,create');
+        Route::get('po-assets/{customerPo}/spares', [PoAssetEntryController::class, 'spares'])->whereNumber('customerPo')->middleware('permission:assets,create');
+        Route::post('po-assets/{customerPo}/spares', [PoAssetEntryController::class, 'bindSpares'])->whereNumber('customerPo')->middleware('permission:assets,create');
+        Route::delete('po-assets/{customerPo}/spares/{asset}', [PoAssetEntryController::class, 'unbindSpare'])->whereNumber('customerPo')->whereNumber('asset')->middleware('permission:assets,create');
+        Route::put('po-assets/{customerPo}/usage', [PoAssetEntryController::class, 'usage'])->whereNumber('customerPo')->middleware('permission:assets,create');
+        Route::get('po-assets/{customerPo}/reconciliation', [PoReconciliationController::class, 'show'])->whereNumber('customerPo')->middleware('permission:po-assets,view');
+        Route::post('po-assets/{customerPo}/receipts', [PoReconciliationController::class, 'store'])->whereNumber('customerPo')->middleware('permission:po-assets,create');
+        Route::put('po-assets/{customerPo}/receipts/{receipt}', [PoReconciliationController::class, 'update'])->whereNumber('customerPo')->whereNumber('receipt')->middleware('permission:po-assets,edit');
+        Route::delete('po-assets/{customerPo}/receipts/{receipt}', [PoReconciliationController::class, 'destroy'])->whereNumber('customerPo')->whereNumber('receipt')->middleware('permission:po-assets,delete');
+        Route::post('po-assets/{customerPo}/missing-close', [PoReconciliationController::class, 'closeMissing'])->whereNumber('customerPo')->middleware('permission:po-assets,edit');
+        Route::post('po-assets/{customerPo}/reconcile', [PoReconciliationController::class, 'confirm'])->whereNumber('customerPo')->middleware('permission:po-assets,edit');
 
         Route::get('customer-pos', [CustomerPoController::class, 'index'])->middleware('permission:customer-pos,view');
         Route::get('customer-pos/import/template', [CustomerPoController::class, 'template'])->middleware('permission:customer-pos,create');
@@ -86,14 +96,6 @@ Route::prefix('v1')->group(function () {
         Route::get('customer-pos/{customerPo}', [CustomerPoController::class, 'show'])->whereNumber('customerPo')->middleware('permission:customer-pos,view');
         Route::put('customer-pos/{customerPo}', [CustomerPoController::class, 'update'])->whereNumber('customerPo')->middleware('permission:customer-pos,edit');
         Route::delete('customer-pos/{customerPo}', [CustomerPoController::class, 'destroy'])->whereNumber('customerPo')->middleware('permission:customer-pos,delete');
-
-        Route::get('vendor-orders', [VendorOrderController::class, 'index'])->middleware('permission:vendor-orders,view');
-        Route::get('vendor-orders/customer-pos', [VendorOrderController::class, 'customerPos'])->middleware('permission:vendor-orders,view');
-        Route::get('vendor-orders/customer-pos/{customerPo}', [VendorOrderController::class, 'customerPo'])->whereNumber('customerPo')->middleware('permission:vendor-orders,view');
-        Route::post('vendor-orders', [VendorOrderController::class, 'store'])->middleware('permission:vendor-orders,create');
-        Route::get('vendor-orders/{vendorOrder}', [VendorOrderController::class, 'show'])->whereNumber('vendorOrder')->middleware('permission:vendor-orders,view');
-        Route::put('vendor-orders/{vendorOrder}', [VendorOrderController::class, 'update'])->whereNumber('vendorOrder')->middleware('permission:vendor-orders,edit');
-        Route::delete('vendor-orders/{vendorOrder}', [VendorOrderController::class, 'destroy'])->whereNumber('vendorOrder')->middleware('permission:vendor-orders,delete');
 
         Route::get('locations/places', [LocationPlaceController::class, 'index']);
 

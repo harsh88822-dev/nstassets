@@ -27,15 +27,6 @@ class IdentifierService
         }
     }
 
-    public function nextVendorOrderNumber(): string
-    {
-        try {
-            return $this->allocateVendorOrderNumber();
-        } catch (UniqueConstraintViolationException) {
-            return $this->allocateVendorOrderNumber();
-        }
-    }
-
     public function nextProductNumber(): string
     {
         try {
@@ -98,34 +89,6 @@ class IdentifierService
                 $sequence = IdentifierSequence::query()->create([
                     'sequence_key' => 'customer-po-'.$year,
                     'prefix' => 'CPO',
-                    'next_number' => 1,
-                    'pad_length' => 6,
-                ]);
-
-                $sequence = IdentifierSequence::query()->whereKey($sequence->id)->lockForUpdate()->firstOrFail();
-            }
-
-            $number = (int) $sequence->next_number;
-            $sequence->next_number = $number + 1;
-            $sequence->save();
-
-            return $sequence->prefix.'-'.$year.'-'.str_pad((string) $number, (int) $sequence->pad_length, '0', STR_PAD_LEFT);
-        });
-    }
-
-    private function allocateVendorOrderNumber(): string
-    {
-        return DB::transaction(function () {
-            $year = now()->year;
-            $sequence = IdentifierSequence::query()
-                ->where('sequence_key', 'vendor-order-'.$year)
-                ->lockForUpdate()
-                ->first();
-
-            if (! $sequence) {
-                $sequence = IdentifierSequence::query()->create([
-                    'sequence_key' => 'vendor-order-'.$year,
-                    'prefix' => 'VPO',
                     'next_number' => 1,
                     'pad_length' => 6,
                 ]);

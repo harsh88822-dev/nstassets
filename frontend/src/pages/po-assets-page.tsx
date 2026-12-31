@@ -2,12 +2,26 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { DatePicker } from '@/components/date-picker'
+import { PoReconciliationPanel } from '@/components/po-reconciliation'
+import type { Reconciliation } from '@/components/po-reconciliation'
+import { nstRowClass, OwnershipPill } from '@/components/record-list'
+import { LookupCombo } from '@/components/quick-add'
 import { Button, ComboBox, Field, FormAlert, FormCard, FormGrid, Input, Note } from '@/components/ui'
 import { ApiError, api, apiUrl, ensureCsrf, fieldError, reportFormError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { formatDateTime } from '@/lib/utils'
 
 type Option = { id: number; name: string }
+type ProductOption = Option & {
+  manufacturer?: Option | null
+  model?: Option | null
+}
+
+function partCodeLabel(product: ProductOption): string {
+  const code = product.model?.name?.trim() || product.name
+  const extras = [product.manufacturer?.name, product.name && product.name !== code ? product.name : null].filter(Boolean)
+  return extras.length ? `${code} · ${extras.join(' · ')}` : code
+}
 
 type PoOption = {
   id: number
@@ -25,6 +39,12 @@ type EntryRow = {
   subcategory: string | null
   product: string
   product_type_id: number
+  ownership?: string | null
+  usage_status?: string | null
+  bound_spare?: boolean
+  bound_away?: boolean
+  bound_po_number?: string | null
+  row_key?: string
   active_passive: string | null
   location_id: number | null
   serial_number: string | null
@@ -43,10 +63,12 @@ type Sheet = {
   project: Option | null
   end_customer: Option | null
   draft_saved_at: string | null
+  reconciliation?: Reconciliation
   rows: EntryRow[]
 }
 
 type DraftRow = {
+  row_key: string
   customer_po_item_id: number
   unit_index: number
   active_passive: string
@@ -56,6 +78,19 @@ type DraftRow = {
   warranty_start: string
   warranty_end: string
   saved: boolean
+}
+
+type SpareOption = {
+  id: number
+  asset_code: string
+  serial_number: string | null
+  location: string | null
+}
+
+type SpareGroup = {
+  customer_po_item_id: number
+  spare_count: number
+  spares: SpareOption[]
 }
 
 type UploadResult = {
@@ -75,12 +110,20 @@ function pageForErrors(errors: Record<string, string>, rows: DraftRow[]): number
   return Math.floor(index / PAGE_SIZE) + 1
 }
 
-function rowKey(row: { customer_po_item_id: number; unit_index: number }): string {
-  return `${row.customer_po_item_id}.${row.unit_index}`
+function rowKey(row: { row_key?: string; customer_po_item_id: number; unit_index: number }): string {
+  return row.row_key || `${row.customer_po_item_id}.${row.unit_index}`
+}
+
+function usageLabel(status: string | null | undefined, boundAway?: boolean, boundPo?: string | null): string {
+  if (boundAway) return boundPo ? `Used on ${boundPo}` : 'Used on another PO'
+  if (status === 'spare') return 'Spare'
+  if (status === 'installed' || status === 'pending') return 'Installed'
+  return '—'
 }
 
 function toDraft(row: EntryRow): DraftRow {
   return {
+    row_key: rowKey(row),
     customer_po_item_id: row.customer_po_item_id,
     unit_index: row.unit_index,
     active_passive: row.active_passive ?? '',
@@ -110,6 +153,7 @@ export function PoAssetsPage() {
   const { can } = useAuth()
   const projects = useDropdown<Option>('/api/v1/projects?dropdown=1')
   const locations = useDropdown<Option>('/api/v1/locations?dropdown=1')
+  const products = useDropdown<ProductOption>('/api/v1/product-types?dropdown=1')
   const [projectId, setProjectId] = useState('')
   const [poId, setPoId] = useState('')
   const [orders, setOrders] = useState<PoOption[]>([])
@@ -125,6 +169,10 @@ export function PoAssetsPage() {
   const [uploading, setUploading] = useState(false)
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null)
   const [page, setPage] = useState(1)
+  const [spareGroups, setSpareGroups] = useState<SpareGroup[]>([])
+  const [spareChoice, setSpareChoice] = useState<Record<number, string>>({})
+  const [binding, setBinding] = useState(false)
+  const [marking, setMarking] = useState<number | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const dirty = useRef(false)
   const rowsRef = useRef(rows)
@@ -163,6 +211,7 @@ export function PoAssetsPage() {
     if (!poId) {
       setSheet(null)
       setRows([])
+      setSpareGroups([])
       setDraftSavedAt(null)
       setPage(1)
       dirty.current = false
@@ -182,6 +231,13 @@ export function PoAssetsPage() {
       })
       .catch(() => {
         if (active) toast.error('This purchase order could not be loaded.')
+      })
+    api<{ data: SpareGroup[] }>(`/api/v1/po-assets/${poId}/spares`)
+      .then((response) => {
+        if (active) setSpareGroups(response.data)
+      })
+      .catch(() => {
+        if (active) setSpareGroups([])
       })
     return () => {
       active = false
@@ -284,7 +340,7 @@ export function PoAssetsPage() {
       const anchor = document.createElement('a')
       const match = response.headers.get('Content-Disposition')?.match(/filename="?([^"]+)"?/)
       anchor.href = url
-      anchor.download = match?.[1] || 'po-assets.xlsx'
+      anchor.download = match?.[1] || 'incoming-assets.xlsx'
       anchor.click()
       URL.revokeObjectURL(url)
       toast.success('Excel sheet downloaded.')
@@ -368,6 +424,82 @@ export function PoAssetsPage() {
     }
   }
 
+  function applySheet(next: Sheet) {
+    setSheet(next)
+    setRows(next.rows.map(toDraft))
+    setDraftSavedAt(next.draft_saved_at)
+    dirty.current = false
+  }
+
+  async function reloadSpares() {
+    if (!poId) return
+    const response = await api<{ data: SpareGroup[] }>(`/api/v1/po-assets/${poId}/spares`)
+    setSpareGroups(response.data)
+  }
+
+  async function markUsage(assetId: number, usageStatus: 'installed' | 'spare') {
+    if (!poId) return
+    setMarking(assetId)
+    setError(null)
+    try {
+      await ensureCsrf()
+      const response = await api<{ data: { sheet: Sheet } }>(`/api/v1/po-assets/${poId}/usage`, {
+        method: 'PUT',
+        body: JSON.stringify({ rows: [{ asset_id: assetId, usage_status: usageStatus }] }),
+      })
+      applySheet(response.data.sheet)
+      await reloadSpares()
+      toast.success(usageStatus === 'installed' ? 'Serial marked installed.' : 'Serial marked spare.')
+    } catch (caught) {
+      reportFormError(caught, 'The serial could not be marked.')
+    } finally {
+      setMarking(null)
+    }
+  }
+
+  async function bindSpare(itemId: number) {
+    const assetId = spareChoice[itemId]
+    if (!poId || !assetId) return
+    setBinding(true)
+    setError(null)
+    try {
+      await ensureCsrf()
+      const response = await api<{ data: { sheet: Sheet } }>(`/api/v1/po-assets/${poId}/spares`, {
+        method: 'POST',
+        body: JSON.stringify({
+          customer_po_item_id: itemId,
+          asset_ids: [Number(assetId)],
+          location_id: locationId ? Number(locationId) : null,
+        }),
+      })
+      applySheet(response.data.sheet)
+      setSpareChoice((current) => ({ ...current, [itemId]: '' }))
+      await reloadSpares()
+      toast.success('Spare serial bound to this PO.')
+    } catch (caught) {
+      reportFormError(caught, 'The spare serial could not be bound.')
+    } finally {
+      setBinding(false)
+    }
+  }
+
+  async function unbindSpare(assetId: number) {
+    if (!poId) return
+    setMarking(assetId)
+    setError(null)
+    try {
+      await ensureCsrf()
+      const response = await api<{ data: { sheet: Sheet } }>(`/api/v1/po-assets/${poId}/spares/${assetId}`, { method: 'DELETE' })
+      applySheet(response.data.sheet)
+      await reloadSpares()
+      toast.success('Spare serial returned to NST stock.')
+    } catch (caught) {
+      reportFormError(caught, 'The spare serial could not be unbound.')
+    } finally {
+      setMarking(null)
+    }
+  }
+
   const savedCount = rows.filter((row) => row.saved).length
   const sources = useMemo(() => {
     const map = new Map<string, EntryRow>()
@@ -379,6 +511,13 @@ export function PoAssetsPage() {
     rows.forEach((row) => counts.set(row.customer_po_item_id, (counts.get(row.customer_po_item_id) ?? 0) + 1))
     return counts
   }, [rows])
+  const poQtyByItem = useMemo(() => {
+    const counts = new Map<number, number>()
+    sheet?.reconciliation?.lines.forEach((line) => {
+      if (line.customer_po_item_id) counts.set(line.customer_po_item_id, line.po_qty)
+    })
+    return counts
+  }, [sheet])
   const lastPage = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
   const currentPage = Math.min(page, lastPage)
   const pageStart = (currentPage - 1) * PAGE_SIZE
@@ -389,11 +528,11 @@ export function PoAssetsPage() {
   }, [page, lastPage])
 
   return (
-    <div className="mx-auto w-full max-w-7xl">
+    <div className="w-full">
       <header className="mb-3">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">PO Assets</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Incoming Assets</h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-          Select a project and PO number. Each unit on the PO is listed with category, subcategory, and product filled in. Enter serial number, MAC address, and warranty dates, or download the Excel sheet, fill those columns, and upload it. Work is saved as a draft if you stop or leave.
+          Select a project and PO number. After received quantity is recorded, data entry lists only those received units. The submitted PO quantity stays unchanged. Enter serial number, MAC address, and warranty dates, or download the Excel sheet, fill those columns, and upload it. Saved serials are installed unless you mark them Spare. Spare serials of the same part code can be bound to a later PO. Work is saved as a draft if you stop or leave.
         </p>
       </header>
 
@@ -406,10 +545,27 @@ export function PoAssetsPage() {
             <ComboBox id="po_id" required value={poId} options={poOptions} loading={ordersLoading} disabled={!projectId} placeholder={projectId ? 'Select a PO number' : 'Select a project first'} onChange={(value) => void changePo(value)} />
           </Field>
           <Field label="Location" htmlFor="location_id" hint="Fills empty rows. Each row can still use a different location.">
-            <ComboBox id="location_id" value={locationId} options={locations.options} loading={locations.loading} disabled={!poId} placeholder="Select a location" onChange={applyLocation} />
+            <LookupCombo id="location_id" catalog="locations" value={locationId} options={locations.options} loading={locations.loading} disabled={!poId} placeholder="Select a location" onChange={applyLocation} onCreated={(created) => locations.remember({ id: created.id, name: created.name })} />
           </Field>
         </FormGrid>
       </FormCard>
+
+      {sheet?.reconciliation && (
+        <div className="mt-3">
+          <PoReconciliationPanel
+            poId={poId}
+            reconciliation={sheet.reconciliation}
+            products={products.options.map((product) => ({ id: product.id, name: partCodeLabel(product) }))}
+            onChange={(next) => setSheet((current) => current ? { ...current, reconciliation: next } : current)}
+            onReloadSheet={() => {
+              void api<{ data: Sheet }>(`/api/v1/po-assets/${poId}`).then((response) => {
+                setSheet(response.data)
+                setRows(response.data.rows.map(toDraft))
+              })
+            }}
+          />
+        </div>
+      )}
 
       {sheet && (
         <div className="mt-3 space-y-3">
@@ -455,6 +611,9 @@ export function PoAssetsPage() {
             </div>
           )}
           <FormAlert error={error} />
+          {sheet.reconciliation?.uses_receipts && rows.length === 0 && (
+            <Note>Record the received quantity for a part code to list its units for data entry. Unreceived quantity stays missing against the submitted PO quantity.</Note>
+          )}
           {rows.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm text-muted">
@@ -467,19 +626,19 @@ export function PoAssetsPage() {
               </div>
             </div>
           )}
+          <Note>Save every received serial first. Saved serials are installed. Click Spare only for a serial that stays with NST. Spare serials can be bound to a later PO for the same part code.</Note>
           <div className="overflow-x-auto rounded-xl border border-line bg-card">
             <table className="min-w-[980px] w-full text-left text-sm">
               <thead className="bg-paper text-xs uppercase tracking-wide text-muted">
                 <tr>
                   <th className="px-2 py-2 font-medium">Unit</th>
-                  <th className="px-2 py-2 font-medium">Category</th>
-                  <th className="px-2 py-2 font-medium">Subcategory</th>
                   <th className="px-2 py-2 font-medium">Product</th>
                   <th className="px-2 py-2 font-medium">Location</th>
                   <th className="px-2 py-2 font-medium">Serial number</th>
                   <th className="px-2 py-2 font-medium">MAC address</th>
                   <th className="px-2 py-2 font-medium">Warranty start</th>
                   <th className="px-2 py-2 font-medium">Warranty end</th>
+                  <th className="px-2 py-2 font-medium">Usage</th>
                 </tr>
               </thead>
               <tbody>
@@ -493,29 +652,59 @@ export function PoAssetsPage() {
                     <Fragment key={key}>
                     {showProduct && (
                       <tr className="border-t border-line bg-paper">
-                        <td className="px-2 py-2 text-sm font-medium text-ink" colSpan={9}>
-                          {source?.product ?? 'Product'} · {unitsByItem.get(row.customer_po_item_id) ?? 0} units
+                        <td className="px-2 py-2 text-sm font-medium text-ink" colSpan={8}>
+                          <div>{source?.product ?? 'Product'} · PO qty {poQtyByItem.get(row.customer_po_item_id) ?? unitsByItem.get(row.customer_po_item_id) ?? 0}
+                          {sheet?.reconciliation?.uses_receipts
+                            ? ` · ${unitsByItem.get(row.customer_po_item_id) ?? 0} units for data entry`
+                            : ''}
+                          {(unitsByItem.get(row.customer_po_item_id) ?? 0) > (poQtyByItem.get(row.customer_po_item_id) ?? 0)
+                            ? ` · ${(unitsByItem.get(row.customer_po_item_id) ?? 0) - (poQtyByItem.get(row.customer_po_item_id) ?? 0)} additional NST units`
+                            : ''}
+                          </div>
+                          {(spareGroups.find((group) => group.customer_po_item_id === row.customer_po_item_id)?.spare_count ?? 0) > 0 && (
+                            <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
+                              <div className="min-w-64">
+                                <ComboBox
+                                  id={`spare-${row.customer_po_item_id}`}
+                                  value={spareChoice[row.customer_po_item_id] ?? ''}
+                                  options={(spareGroups.find((group) => group.customer_po_item_id === row.customer_po_item_id)?.spares ?? []).map((spare) => ({
+                                    id: spare.id,
+                                    name: `${spare.serial_number || spare.asset_code}${spare.location ? ` · ${spare.location}` : ''}`,
+                                  }))}
+                                  placeholder="Select a spare serial"
+                                  onChange={(value) => setSpareChoice((current) => ({ ...current, [row.customer_po_item_id]: value }))}
+                                />
+                              </div>
+                              <Button type="button" variant="secondary" size="sm" disabled={binding || !spareChoice[row.customer_po_item_id]} onClick={() => void bindSpare(row.customer_po_item_id)}>
+                                Bind spare
+                              </Button>
+                              <p className="text-xs font-normal text-muted">
+                                {spareGroups.find((group) => group.customer_po_item_id === row.customer_po_item_id)?.spare_count} NST spare available
+                              </p>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     )}
-                    <tr className="border-t border-line align-top">
+                    <tr className={`border-t border-line align-top ${source?.ownership === 'nst' ? nstRowClass : ''}`}>
                       <td className="px-2 py-2 text-muted">
-                        {row.unit_index}
+                        {source?.bound_spare ? 'Spare' : row.unit_index}
+                        {source?.ownership === 'nst' ? <span className="mt-1 block"><OwnershipPill ownership="nst" /></span> : null}
                         {row.saved && source?.asset_code ? (
                           <Link className="mt-1 block text-ink underline" to={`/assets/${source.asset_id}?view=1`}>{source.asset_code}</Link>
                         ) : null}
                       </td>
-                      <td className="px-2 py-2">{source?.category ?? '—'}</td>
-                      <td className="px-2 py-2">{source?.subcategory ?? '—'}</td>
                       <td className="px-2 py-2">{source?.product ?? '—'}</td>
                       <td className="min-w-44 px-2 py-2">
-                        <ComboBox
+                        <LookupCombo
                           id={`location-${key}`}
+                          catalog="locations"
                           value={row.location_id}
                           options={locations.options}
                           disabled={row.saved}
                           placeholder="Location"
                           onChange={(value) => updateRow(key, { location_id: value })}
+                          onCreated={(created) => locations.remember({ id: created.id, name: created.name })}
                         />
                         {fieldError(error, `rows.${key}.location_id`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.location_id`)}</p>}
                       </td>
@@ -534,6 +723,25 @@ export function PoAssetsPage() {
                       <td className="min-w-40 px-2 py-2">
                         <DatePicker id={`warranty-end-${key}`} value={row.warranty_end} disabled={row.saved} required={active} onChange={(value) => updateRow(key, { warranty_end: value })} />
                         {fieldError(error, `rows.${key}.warranty_end`) && <p className="mt-1 text-xs text-danger">{fieldError(error, `rows.${key}.warranty_end`)}</p>}
+                      </td>
+                      <td className="min-w-40 px-2 py-2">
+                        {row.saved && source?.asset_id && !source.bound_away ? (
+                          <div className="flex flex-col gap-1">
+                            <span className="text-xs text-muted">{usageLabel(source.usage_status)}</span>
+                            <div className="flex flex-wrap gap-1">
+                              {source.usage_status === 'spare' ? (
+                                <Button type="button" size="sm" variant="secondary" disabled={marking === source.asset_id} onClick={() => void markUsage(source.asset_id!, 'installed')}>Installed</Button>
+                              ) : (
+                                <Button type="button" size="sm" variant="secondary" disabled={marking === source.asset_id} onClick={() => void markUsage(source.asset_id!, 'spare')}>Spare</Button>
+                              )}
+                              {source.bound_spare && (
+                                <Button type="button" size="sm" variant="secondary" disabled={marking === source.asset_id} onClick={() => void unbindSpare(source.asset_id!)}>Unbind</Button>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted">{usageLabel(source?.usage_status, source?.bound_away, source?.bound_po_number)}</span>
+                        )}
                       </td>
                     </tr>
                     </Fragment>
@@ -560,9 +768,13 @@ export function PoAssetsPage() {
   )
 }
 
-function useDropdown<T extends { id: number }>(path: string | null): { options: T[]; loading: boolean } {
+function useDropdown<T extends { id: number }>(path: string | null): { options: T[]; loading: boolean; remember: (option: T) => void } {
   const [options, setOptions] = useState<T[]>([])
   const [loading, setLoading] = useState(false)
+
+  function remember(option: T) {
+    setOptions((current) => current.some((item) => item.id === option.id) ? current : [...current, option])
+  }
 
   useEffect(() => {
     if (!path) {
@@ -586,5 +798,5 @@ function useDropdown<T extends { id: number }>(path: string | null): { options: 
     }
   }, [path])
 
-  return { options, loading }
+  return { options, loading, remember }
 }

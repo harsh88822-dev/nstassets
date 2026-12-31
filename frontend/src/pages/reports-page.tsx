@@ -45,6 +45,10 @@ type Filters = {
   warranty: string
   days: string
   exception: string
+  customer_po_id: string
+  party_id: string
+  ownership: string
+  reconciliation_status: string
 }
 
 const emptyFilters: Filters = {
@@ -61,6 +65,10 @@ const emptyFilters: Filters = {
   warranty: '',
   days: '90',
   exception: '',
+  customer_po_id: '',
+  party_id: '',
+  ownership: '',
+  reconciliation_status: '',
 }
 
 const viewToggleReports = new Set([
@@ -77,6 +85,35 @@ const viewToggleReports = new Set([
 ])
 
 const defaultUnitsReports = new Set(['product-stock'])
+
+function usePurchaseOrders(enabled: boolean, projectId: string): Option[] {
+  const [options, setOptions] = useState<Option[]>([])
+  useEffect(() => {
+    if (!enabled) {
+      setOptions([])
+      return
+    }
+    const params = new URLSearchParams({ per_page: '100' })
+    if (projectId) params.set('project_id', projectId)
+    let active = true
+    api<{ data: { id: number; purchase_order_number: string | null; po_number: string }[] }>(`/api/v1/customer-pos?${params.toString()}`)
+      .then((response) => {
+        if (active) {
+          setOptions(response.data.map((row) => ({
+            id: row.id,
+            name: row.purchase_order_number || row.po_number,
+          })))
+        }
+      })
+      .catch(() => {
+        if (active) setOptions([])
+      })
+    return () => {
+      active = false
+    }
+  }, [enabled, projectId])
+  return options
+}
 
 function useDropdown(path: string | null): Option[] {
   const [options, setOptions] = useState<Option[]>([])
@@ -169,6 +206,10 @@ function filtersFromParams(params: URLSearchParams, type = ''): Filters {
     warranty: params.get('warranty') ?? '',
     days: params.get('days') ?? '90',
     exception: params.get('exception') ?? '',
+    customer_po_id: params.get('customer_po_id') ?? '',
+    party_id: params.get('party_id') ?? '',
+    ownership: params.get('ownership') ?? '',
+    reconciliation_status: params.get('reconciliation_status') ?? '',
   }
 }
 
@@ -233,6 +274,8 @@ export function ReportDetailPage() {
   const projects = useDropdown('/api/v1/projects?dropdown=1')
   const locations = useDropdown('/api/v1/locations?dropdown=1')
   const customers = useDropdown('/api/v1/end-customers?dropdown=1')
+  const parties = useDropdown(type === 'po-reconciliation' ? '/api/v1/customers?dropdown=1' : null)
+  const purchaseOrders = usePurchaseOrders(type === 'po-reconciliation', filters.project_id)
   const manufacturers = useDropdown('/api/v1/manufacturers?dropdown=1')
   const categories = useDropdown('/api/v1/categories?dropdown=1')
   const subcategories = useDropdown(filters.category_id ? `/api/v1/subcategories?dropdown=1&category_id=${filters.category_id}` : '/api/v1/subcategories?dropdown=1')
@@ -240,7 +283,6 @@ export function ReportDetailPage() {
   const products = useDropdown('/api/v1/product-types?dropdown=1')
   const statuses = useDropdown('/api/v1/asset-statuses?dropdown=1')
 
-  const quantityReport = type === 'po-quantity'
   const supportsViewToggle = viewToggleReports.has(type)
   const activeView = applied.view || defaultViewFor(type)
   const showingUnits = !supportsViewToggle || activeView === 'units' || type === 'inventory' || type === 'register' || type === 'warranty' || type === 'exceptions'
@@ -393,27 +435,63 @@ export function ReportDetailPage() {
       <section className="mt-6 rounded-xl border border-line bg-card p-4">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Field label="Project" htmlFor="project_id">
-            <ComboBox id="project_id" value={filters.project_id} options={projects} placeholder="All projects" onChange={(value) => setFilters((current) => ({ ...current, project_id: value }))} />
+            <ComboBox id="project_id" value={filters.project_id} options={projects} placeholder="All projects" onChange={(value) => setFilters((current) => ({ ...current, project_id: value, customer_po_id: '' }))} />
           </Field>
-          {!quantityReport && (
+          {type === 'po-reconciliation' && (
             <>
-              <Field label="Location" htmlFor="location_id">
-                <ComboBox id="location_id" value={filters.location_id} options={locations} placeholder="All locations" onChange={(value) => setFilters((current) => ({ ...current, location_id: value }))} />
+              <Field label="PO number" htmlFor="customer_po_id">
+                <ComboBox id="customer_po_id" value={filters.customer_po_id} options={purchaseOrders} placeholder="All PO numbers" onChange={(value) => setFilters((current) => ({ ...current, customer_po_id: value }))} />
               </Field>
-              <Field label="End customer" htmlFor="customer_id">
-                <ComboBox id="customer_id" value={filters.customer_id} options={customers} placeholder="All end customers" onChange={(value) => setFilters((current) => ({ ...current, customer_id: value }))} />
+              <Field label="Customer" htmlFor="party_id">
+                <ComboBox id="party_id" value={filters.party_id} options={parties} placeholder="All customers" onChange={(value) => setFilters((current) => ({ ...current, party_id: value }))} />
               </Field>
-              <Field label="Brand" htmlFor="manufacturer_id">
+              <Field label="Asset ownership" htmlFor="ownership">
                 <ComboBox
-                  id="manufacturer_id"
-                  value={filters.manufacturer_id}
-                  options={manufacturers}
-                  placeholder="All brands"
-                  onChange={(value) => setFilters((current) => ({ ...current, manufacturer_id: value, model_id: '' }))}
+                  id="ownership"
+                  value={filters.ownership}
+                  placeholder="All ownership"
+                  options={[
+                    { id: 'customer', name: 'Customer Property' },
+                    { id: 'nst', name: 'NST Property' },
+                    { id: 'missing', name: 'Missing / Pending' },
+                  ]}
+                  onChange={(value) => setFilters((current) => ({ ...current, ownership: value }))}
+                />
+              </Field>
+              <Field label="Reconciliation status" htmlFor="reconciliation_status">
+                <ComboBox
+                  id="reconciliation_status"
+                  value={filters.reconciliation_status}
+                  placeholder="All statuses"
+                  options={[
+                    { id: 'pending', name: 'Pending' },
+                    { id: 'partially_received', name: 'Partially Received' },
+                    { id: 'fully_received', name: 'Fully Received' },
+                    { id: 'over_received', name: 'Over Received' },
+                    { id: 'reconciled', name: 'Reconciled' },
+                  ]}
+                  onChange={(value) => setFilters((current) => ({ ...current, reconciliation_status: value }))}
                 />
               </Field>
             </>
           )}
+          {type !== 'po-reconciliation' && (
+          <>
+          <Field label="Location" htmlFor="location_id">
+            <ComboBox id="location_id" value={filters.location_id} options={locations} placeholder="All locations" onChange={(value) => setFilters((current) => ({ ...current, location_id: value }))} />
+          </Field>
+          <Field label="End customer" htmlFor="customer_id">
+            <ComboBox id="customer_id" value={filters.customer_id} options={customers} placeholder="All end customers" onChange={(value) => setFilters((current) => ({ ...current, customer_id: value }))} />
+          </Field>
+          <Field label="Brand" htmlFor="manufacturer_id">
+            <ComboBox
+              id="manufacturer_id"
+              value={filters.manufacturer_id}
+              options={manufacturers}
+              placeholder="All brands"
+              onChange={(value) => setFilters((current) => ({ ...current, manufacturer_id: value, model_id: '' }))}
+            />
+          </Field>
           <Field label="Category" htmlFor="category_id">
             <ComboBox
               id="category_id"
@@ -426,18 +504,16 @@ export function ReportDetailPage() {
           <Field label="Subcategory" htmlFor="subcategory_id">
             <ComboBox id="subcategory_id" value={filters.subcategory_id} options={subcategories} placeholder="All subcategories" onChange={(value) => setFilters((current) => ({ ...current, subcategory_id: value }))} />
           </Field>
-          {!quantityReport && (
-            <Field label="Model" htmlFor="model_id">
-              <ComboBox id="model_id" value={filters.model_id} options={models} placeholder="All models" onChange={(value) => setFilters((current) => ({ ...current, model_id: value }))} />
-            </Field>
-          )}
+          <Field label="Model" htmlFor="model_id">
+            <ComboBox id="model_id" value={filters.model_id} options={models} placeholder="All models" onChange={(value) => setFilters((current) => ({ ...current, model_id: value }))} />
+          </Field>
           <Field label="Product" htmlFor="product_type_id">
             <ComboBox id="product_type_id" value={filters.product_type_id} options={products} placeholder="All products" onChange={(value) => setFilters((current) => ({ ...current, product_type_id: value }))} />
           </Field>
-          {!quantityReport && (
-            <Field label="Status" htmlFor="asset_status_id">
-              <ComboBox id="asset_status_id" value={filters.asset_status_id} options={statuses} placeholder="All statuses" onChange={(value) => setFilters((current) => ({ ...current, asset_status_id: value }))} />
-            </Field>
+          <Field label="Status" htmlFor="asset_status_id">
+            <ComboBox id="asset_status_id" value={filters.asset_status_id} options={statuses} placeholder="All statuses" onChange={(value) => setFilters((current) => ({ ...current, asset_status_id: value }))} />
+          </Field>
+          </>
           )}
           {type === 'warranty' && (
             <>

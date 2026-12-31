@@ -66,11 +66,13 @@ class CustomerPoResource extends JsonResource
             return null;
         }
 
-        $parts = array_filter([
+        $model = $product->equipmentModel?->name;
+        $code = $model ?: $product->name;
+        $parts = array_values(array_filter([
+            $code,
             $product->manufacturer?->name,
-            $product->name,
-            $product->equipmentModel?->name,
-        ]);
+            $product->name && $product->name !== $code ? $product->name : null,
+        ]));
 
         return [
             'id' => $product->id,

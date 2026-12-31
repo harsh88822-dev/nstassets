@@ -16,6 +16,23 @@ export const inactiveRowClass =
 export const rmaRowClass =
   'bg-[#fff7ed] dark:bg-[#3a2718]/40'
 
+export const nstRowClass =
+  'bg-[#fff7ed] dark:bg-[#3a2718]/40'
+
+export function OwnershipPill({ ownership }: { ownership?: string | null }) {
+  if (ownership === 'nst') {
+    return (
+      <span className="inline-flex rounded-full bg-[#8a5a12]/10 px-2.5 py-1 text-xs font-medium text-[#8a5a12] dark:text-[#e6c48a]">
+        NST Property
+      </span>
+    )
+  }
+  if (ownership === 'customer') {
+    return <span>Customer Property</span>
+  }
+  return <span>—</span>
+}
+
 export function isInactiveValue(value: unknown): boolean {
   if (typeof value === 'boolean') return value === false
   if (value == null) return false

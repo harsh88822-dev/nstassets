@@ -36,6 +36,9 @@ class PoAssetExcelService
         $sheet = $this->entries->sheet($user, $po);
         $rows = [$this->columns()];
         foreach ($sheet['rows'] as $row) {
+            if (! empty($row['bound_spare'])) {
+                continue;
+            }
             $rows[] = [
                 $row['unit_index'],
                 $row['category'] ?? '',
@@ -62,7 +65,7 @@ class PoAssetExcelService
         $poLabel = $po->purchase_order_number ?: $po->po_number;
         XlsxWorkbook::write($xlsx, [
             [
-                'name' => 'PO Assets',
+                'name' => 'Incoming Assets',
                 'rows' => $rows,
             ],
             [
@@ -70,7 +73,7 @@ class PoAssetExcelService
                 'rows' => [
                     ['How to fill this sheet'],
                     ['This sheet is for PO '.$poLabel.'. Upload it back on the same PO.'],
-                    ['Each row is one unit. The rows are already created from the PO quantity.'],
+                    ['Each row is one unit for data entry. After a received quantity is recorded, the sheet lists only the received units.'],
                     ['Do not change Unit, Category, Sub category, or Product. Do not add or remove rows.'],
                     ['Fill Serial number, MAC address, Warranty start, and Warranty end.'],
                     ['Enter warranty dates as dd/mm/yyyy.'],
@@ -82,7 +85,7 @@ class PoAssetExcelService
             ],
         ]);
 
-        $filename = 'po-assets-'.preg_replace('/[^A-Za-z0-9._-]+/', '-', $poLabel).'.xlsx';
+        $filename = 'incoming-assets-'.preg_replace('/[^A-Za-z0-9._-]+/', '-', $poLabel).'.xlsx';
 
         return response()->streamDownload(function () use ($xlsx): void {
             readfile($xlsx);
@@ -103,6 +106,9 @@ class PoAssetExcelService
         $draft = [];
         $queues = [];
         foreach ($sheet['rows'] as $row) {
+            if (! empty($row['bound_spare'])) {
+                continue;
+            }
             $key = $row['customer_po_item_id'].':'.$row['unit_index'];
             $units[$key] = $row;
             $queues[$this->matchKey($row['category'] ?? '', $row['subcategory'] ?? '', $row['product'], (string) $row['unit_index'])][] = $key;
@@ -188,7 +194,12 @@ class PoAssetExcelService
      */
     private function readRows(UploadedFile $file): array
     {
-        $rows = XlsxWorkbook::read($file->getRealPath() ?: $file->getPathname(), 'PO Assets');
+        $path = $file->getRealPath() ?: $file->getPathname();
+        try {
+            $rows = XlsxWorkbook::read($path, 'Incoming Assets');
+        } catch (ValidationException) {
+            $rows = XlsxWorkbook::read($path, 'PO Assets');
+        }
         if ($rows === []) {
             throw ValidationException::withMessages([
                 'file' => 'The Excel sheet is empty.',

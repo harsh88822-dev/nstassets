@@ -50,11 +50,6 @@ class CustomerPoItem extends Model
         return $this->belongsTo(ProductType::class);
     }
 
-    public function vendorOrderItems(): HasMany
-    {
-        return $this->hasMany(VendorOrderItem::class);
-    }
-
     public function assets(): HasMany
     {
         return $this->hasMany(Asset::class, 'customer_po_item_id');

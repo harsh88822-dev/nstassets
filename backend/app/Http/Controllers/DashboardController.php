@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Asset;
 use App\Models\User;
 use App\Services\GlobalSearchService;
+use App\Services\PoReconciliationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -12,7 +13,10 @@ use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
 {
-    public function __construct(private readonly GlobalSearchService $search) {}
+    public function __construct(
+        private readonly GlobalSearchService $search,
+        private readonly PoReconciliationService $reconciliation,
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -57,6 +61,7 @@ class DashboardController extends Controller
 
         return response()->json([
             'total' => (clone $assets)->count(),
+            'spare' => (clone $assets)->where('usage_status', 'spare')->count(),
             'statuses' => $statuses,
             'warranties' => [
                 'expired' => $expiredCount,
@@ -65,6 +70,9 @@ class DashboardController extends Controller
             ],
             'expiry' => $expiryPreview,
             'recent' => $recent,
+            'reconciliation' => $user->hasPermission('po-assets', 'view') || $user->hasPermission('customer-pos', 'view')
+                ? $this->reconciliation->dashboard($user)
+                : null,
         ]);
     }
 

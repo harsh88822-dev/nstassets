@@ -7,7 +7,6 @@ use App\Models\Category;
 use App\Models\Contract;
 use App\Models\Currency;
 use App\Models\Customer;
-use App\Models\Distributor;
 use App\Models\EndCustomer;
 use App\Models\EquipmentModel;
 use App\Models\Location;
@@ -141,7 +140,6 @@ class CatalogRegistry
                 'SAAS subscriptions' => fn (EndCustomer $record) => ReferenceGuard::count('saas_subscriptions', 'customer_id', $record->id),
                 'customer POs' => fn (EndCustomer $record) => ReferenceGuard::count('customer_pos', 'end_customer_id', $record->id),
             ]),
-            'distributors' => self::distributor(),
             'contracts' => [
                 'model' => Contract::class,
                 'permission' => 'contracts',
@@ -181,7 +179,7 @@ class CatalogRegistry
                     'customer PO lines' => fn (ProductType $record) => ReferenceGuard::count('customer_po_items', 'product_type_id', $record->id, false),
                 ],
                 'rules' => fn (Request $request, ?Model $record) => [
-                    'name' => ['required', 'string', 'max:255'],
+                    'name' => [$record ? 'required' : 'nullable', 'string', 'max:255'],
                     'category_id' => ['required', 'integer', 'exists:categories,id'],
                     'subcategory_id' => ['required', 'integer', 'exists:subcategories,id'],
                     'manufacturer_id' => ['required', 'integer', 'exists:manufacturers,id'],
@@ -213,6 +211,13 @@ class CatalogRegistry
 
                     $data['model_id'] = $model->id;
                     unset($data['model']);
+
+                    $name = trim((string) ($data['name'] ?? ''));
+                    if ($name === '') {
+                        $data['name'] = $record instanceof ProductType ? $record->name : $model->name;
+                    } else {
+                        $data['name'] = $name;
+                    }
 
                     return $data;
                 },
@@ -412,11 +417,7 @@ class CatalogRegistry
             $code = (string) $record->getAttribute('code');
         }
         if ($code === '') {
-            $prefix = match ($model) {
-                Customer::class => 'CUS',
-                EndCustomer::class => 'ECU',
-                default => 'DIS',
-            };
+            $prefix = $model === Customer::class ? 'CUS' : 'ECU';
             $next = 1;
             do {
                 $code = $prefix.'-'.str_pad((string) $next, 6, '0', STR_PAD_LEFT);
@@ -426,37 +427,6 @@ class CatalogRegistry
         $data['code'] = $code;
 
         return $data;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private static function distributor(): array
-    {
-        return [
-            'model' => Distributor::class,
-            'permission' => 'distributors',
-            'search' => ['name', 'email', 'contact_person', 'phone', 'billing_address', 'billing_state', 'billing_city'],
-            'with' => [],
-            'filters' => [],
-            'references' => [],
-            'rules' => function (Request $request, ?Model $record) {
-                return [
-                    'name' => ['required', 'string', 'max:255'],
-                    'code' => ['nullable', 'string', 'max:255', Rule::unique('distributors', 'code')->ignore($record)],
-                    'contact_person' => ['required', 'string', 'max:255'],
-                    'email' => ['required', 'email', 'max:255'],
-                    'phone' => ['required', 'string', 'max:40'],
-                    'billing_address' => ['required', 'string'],
-                    'billing_state' => ['required', 'string', 'max:255'],
-                    'billing_city' => ['required', 'string', 'max:255'],
-                    'status' => ['required', Rule::in(['active', 'inactive'])],
-                ];
-            },
-            'prepare' => function (array $data, ?Model $record): array {
-                return self::prepareParty($data, $record, Distributor::class);
-            },
-        ];
     }
 
     /**

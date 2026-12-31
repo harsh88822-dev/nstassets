@@ -77,6 +77,10 @@ class CustomerPoController extends Controller
         $user = $request->user();
         $query = $this->baseQuery()->visibleTo($user)->withCount('items');
 
+        if ($request->filled('project_id')) {
+            $query->where('project_id', $request->integer('project_id'));
+        }
+
         if ($request->filled('search')) {
             $term = '%'.$request->string('search')->toString().'%';
             $query->where(function (Builder $inner) use ($term) {
@@ -135,11 +139,6 @@ class CustomerPoController extends Controller
     public function destroy(Request $request, int $customerPo): JsonResponse
     {
         $record = $this->find($request, $customerPo);
-        if ($record->vendorOrders()->exists()) {
-            throw ValidationException::withMessages([
-                'customer_po' => 'Remove the vendor orders for this customer PO before deleting it.',
-            ]);
-        }
         $code = $record->po_number;
         $record->delete();
         $this->activity->log('deleted', 'customer-pos', $record->id, ['po_number' => $code], null);
@@ -181,8 +180,8 @@ class CustomerPoController extends Controller
             'project_id' => ['required', 'integer', 'exists:projects,id'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.id' => ['nullable', 'integer'],
-            'items.*.category_id' => ['required', 'integer', 'exists:categories,id'],
-            'items.*.subcategory_id' => ['required', 'integer', 'exists:subcategories,id'],
+            'items.*.category_id' => ['nullable', 'integer', 'exists:categories,id'],
+            'items.*.subcategory_id' => ['nullable', 'integer', 'exists:subcategories,id'],
             'items.*.product_type_id' => ['required', 'integer', 'exists:product_types,id'],
             'items.*.active_passive' => ['required', 'in:active,passive'],
             'items.*.description' => ['nullable', 'string'],

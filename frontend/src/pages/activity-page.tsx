@@ -24,6 +24,10 @@ function labelAction(action: string): string {
   return action.replaceAll('_', ' ')
 }
 
+function moduleLabel(module: string): string {
+  return module === 'po-assets' ? 'Incoming Assets' : module
+}
+
 export function ActivityPage() {
   const { can } = useAuth()
   const [page, setPage] = useState(1)
@@ -89,11 +93,10 @@ export function ActivityPage() {
               { id: 'assets', name: 'Assets' },
               { id: 'saas', name: 'SAAS' },
               { id: 'customer-pos', name: 'Customer PO' },
-              { id: 'vendor-orders', name: 'Vendor Orders' },
+              { id: 'po-assets', name: 'Incoming Assets' },
               { id: 'locations', name: 'Locations' },
               { id: 'customers', name: 'Customers' },
               { id: 'end-customers', name: 'End Customers' },
-              { id: 'distributors', name: 'Distributors' },
               { id: 'contracts', name: 'Contracts' },
               { id: 'users', name: 'Users' },
               { id: 'auth', name: 'Auth' },
@@ -128,7 +131,7 @@ export function ActivityPage() {
                 <li key={row.id} className="px-4 py-3">
                   <p className="font-medium text-ink">{row.user?.name ?? 'Unknown user'}</p>
                   <p className="mt-1 text-sm capitalize text-muted">
-                    {labelAction(row.action)} · {row.module}
+                    {labelAction(row.action)} · {moduleLabel(row.module)}
                     {row.record_id ? ` #${row.record_id}` : ''}
                   </p>
                   <p className="mt-1 text-xs text-muted">{formatDateTime(row.created_at)}</p>
@@ -155,7 +158,7 @@ export function ActivityPage() {
                         <div className="text-xs text-muted">{row.user?.email}</div>
                       </td>
                       <td className="px-4 py-3 capitalize">{labelAction(row.action)}</td>
-                      <td className="px-4 py-3">{row.module}</td>
+                      <td className="px-4 py-3">{moduleLabel(row.module)}</td>
                       <td className="px-4 py-3">{row.record_id ?? '—'}</td>
                     </tr>
                   ))}

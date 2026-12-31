@@ -7,12 +7,16 @@ use App\Models\AssetStatus;
 use App\Models\CustomerPo;
 use App\Models\CustomerPoItem;
 use App\Models\PoAssetDraft;
+use App\Models\PoSpareBinding;
 use App\Models\User;
 use Illuminate\Validation\ValidationException;
 
 class PoAssetEntryService
 {
-    public function __construct(private readonly AssetService $assets) {}
+    public function __construct(
+        private readonly AssetService $assets,
+        private readonly PoReconciliationService $reconciliation,
+    ) {}
 
     /**
      * @return list<array<string, mixed>>
@@ -57,23 +61,38 @@ class PoAssetEntryService
         );
         $saved = Asset::query()
             ->where('customer_po_id', $po->id)
+            ->with('spareBinding.customerPo')
             ->get()
             ->keyBy(fn (Asset $asset) => $asset->customer_po_item_id.':'.$asset->po_unit_index);
+        $bound = PoSpareBinding::query()
+            ->where('customer_po_id', $po->id)
+            ->with(['asset.spareBinding'])
+            ->orderBy('id')
+            ->get()
+            ->groupBy('customer_po_item_id');
 
         $rows = [];
         foreach ($po->items as $item) {
-            $units = $this->unitCount($item);
+            $ordered = $this->unitCount($item);
+            $units = $this->entryUnits($po, $item);
             for ($index = 1; $index <= $units; $index++) {
                 $key = $item->id.':'.$index;
                 $asset = $saved->get($key);
                 $draftRow = $draftRows->get($key, []);
+                $away = $asset?->spareBinding && (int) $asset->spareBinding->customer_po_id !== (int) $po->id;
                 $rows[] = [
+                    'row_key' => $item->id.'.'.$index,
                     'customer_po_item_id' => $item->id,
                     'unit_index' => $index,
                     'category' => $item->category?->name,
                     'subcategory' => $item->subcategory?->name,
                     'product' => $this->productName($item),
                     'product_type_id' => $item->product_type_id,
+                    'ownership' => $asset?->ownership ?: ($index <= $ordered ? 'customer' : 'nst'),
+                    'usage_status' => $asset?->usage_status,
+                    'bound_spare' => false,
+                    'bound_away' => (bool) $away,
+                    'bound_po_number' => $away ? ($asset->spareBinding->customerPo?->purchase_order_number ?: $asset->spareBinding->customerPo?->po_number) : null,
                     'active_passive' => $asset?->active_passive ?: ($item->active_passive ?: ($draftRow['active_passive'] ?? null)),
                     'active_passive_locked' => filled($item->active_passive) || $asset !== null,
                     'location_id' => $asset?->location_id ?? ($draftRow['location_id'] ?? null),
@@ -86,6 +105,37 @@ class PoAssetEntryService
                     'saved' => $asset !== null,
                 ];
             }
+
+            foreach ($bound->get($item->id, collect()) as $binding) {
+                $asset = $binding->asset;
+                if (! $asset) {
+                    continue;
+                }
+                $rows[] = [
+                    'row_key' => 'spare.'.$asset->id,
+                    'customer_po_item_id' => $item->id,
+                    'unit_index' => 0,
+                    'category' => $item->category?->name,
+                    'subcategory' => $item->subcategory?->name,
+                    'product' => $this->productName($item),
+                    'product_type_id' => $item->product_type_id,
+                    'ownership' => $asset->ownership,
+                    'usage_status' => $asset->usage_status,
+                    'bound_spare' => true,
+                    'bound_away' => false,
+                    'bound_po_number' => null,
+                    'active_passive' => $asset->active_passive,
+                    'active_passive_locked' => true,
+                    'location_id' => $asset->location_id,
+                    'serial_number' => $asset->serial_number,
+                    'mac_address' => $asset->mac_address,
+                    'warranty_start' => $asset->warranty_start?->toDateString(),
+                    'warranty_end' => $asset->warranty_end?->toDateString(),
+                    'asset_id' => $asset->id,
+                    'asset_code' => $asset->asset_code,
+                    'saved' => true,
+                ];
+            }
         }
 
         return [
@@ -95,6 +145,7 @@ class PoAssetEntryService
             'project' => $po->project ? ['id' => $po->project->id, 'name' => $po->project->name] : null,
             'end_customer' => $po->endCustomer ? ['id' => $po->endCustomer->id, 'name' => $po->endCustomer->name] : null,
             'draft_saved_at' => $draft?->updated_at?->toDateTimeString(),
+            'reconciliation' => $this->reconciliation->summary($po),
             'rows' => $rows,
         ];
     }
@@ -105,11 +156,14 @@ class PoAssetEntryService
      */
     public function saveDraft(User $user, CustomerPo $po, array $rows): array
     {
+        $original = $this->reconciliation->originalQuantities($po);
         $clean = $this->cleanRows($po, $rows);
         $draft = PoAssetDraft::query()->updateOrCreate(
             ['user_id' => $user->id, 'customer_po_id' => $po->id],
             ['payload' => ['rows' => $clean]],
         );
+
+        $this->reconciliation->assertOriginalQuantities($po, $original);
 
         return [
             'draft_saved_at' => $draft->updated_at?->toDateTimeString(),
@@ -122,6 +176,7 @@ class PoAssetEntryService
      */
     public function saveAssets(User $user, CustomerPo $po, array $rows): array
     {
+        $original = $this->reconciliation->originalQuantities($po);
         $clean = $this->cleanRows($po, $rows);
         $statusId = AssetStatus::query()->where('slug', 'in_stock')->value('id');
         if (! $statusId) {
@@ -178,6 +233,8 @@ class PoAssetEntryService
                 'customer_po_id' => $po->id,
                 'customer_po_item_id' => $item->id,
                 'po_unit_index' => $row['unit_index'],
+                'ownership' => $row['unit_index'] <= $this->unitCount($item) ? 'customer' : 'nst',
+                'usage_status' => 'installed',
             ])->save();
             $created++;
         }
@@ -202,6 +259,8 @@ class PoAssetEntryService
             $this->saveDraft($user, $po, $remaining);
         }
 
+        $this->reconciliation->assertOriginalQuantities($po, $original);
+
         return [
             'created' => $created,
             'errors' => $errors,
@@ -219,6 +278,21 @@ class PoAssetEntryService
         return (int) floor($qty + 0.00001);
     }
 
+    public function entryUnits(CustomerPo $po, CustomerPoItem $item): int
+    {
+        $ordered = $this->unitCount($item);
+        $received = $this->reconciliation->receivedUnits($po, $item);
+        $savedMax = (int) Asset::query()
+            ->where('customer_po_item_id', $item->id)
+            ->max('po_unit_index');
+
+        if ($this->reconciliation->usesReceipts($po)) {
+            return max($received, $savedMax);
+        }
+
+        return max($ordered, $received, $savedMax);
+    }
+
     /**
      * @param  list<array<string, mixed>>  $rows
      * @return list<array<string, mixed>>
@@ -228,7 +302,8 @@ class PoAssetEntryService
         $po->loadMissing('items');
         $allowed = [];
         foreach ($po->items as $item) {
-            for ($index = 1; $index <= $this->unitCount($item); $index++) {
+            $units = $this->entryUnits($po, $item);
+            for ($index = 1; $index <= $units; $index++) {
                 $allowed[$item->id.':'.$index] = true;
             }
         }

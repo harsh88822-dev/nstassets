@@ -109,6 +109,7 @@ class PoAssetEntryTest extends TestCase
         ])->assertCreated()->assertJsonPath('data.created', 0);
 
         $this->assertSame(1, Asset::query()->where('customer_po_id', $po['id'])->count());
+        $this->assertEquals(2, $this->getJson('/api/v1/customer-pos/'.$po['id'])->json('data.items.0.qty'));
     }
 
     public function test_excel_lists_every_unit_and_upload_fills_the_draft(): void
@@ -123,7 +124,7 @@ class PoAssetEntryTest extends TestCase
 
         $path = tempnam(sys_get_temp_dir(), 'poa').'.xlsx';
         file_put_contents($path, $content);
-        $rows = XlsxWorkbook::read($path, 'PO Assets');
+        $rows = XlsxWorkbook::read($path, 'Incoming Assets');
         @unlink($path);
 
         $this->assertSame('Unit', $rows[0]['values'][0]);
@@ -205,14 +206,14 @@ class PoAssetEntryTest extends TestCase
     {
         $path = tempnam(sys_get_temp_dir(), 'poa').'.xlsx';
         XlsxWorkbook::write($path, [[
-            'name' => 'PO Assets',
+            'name' => 'Incoming Assets',
             'rows' => [
                 ['Unit', 'Category', 'Sub category', 'Product', 'Serial number', 'MAC address', 'Warranty start', 'Warranty end', 'Saved'],
                 ...$lines,
             ],
         ]]);
 
-        return new UploadedFile($path, 'po-assets.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+        return new UploadedFile($path, 'incoming-assets.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
     }
 
     /**

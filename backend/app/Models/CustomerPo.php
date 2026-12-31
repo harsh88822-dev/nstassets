@@ -29,6 +29,8 @@ class CustomerPo extends Model
         'end_customer_phone',
         'project_id',
         'total_price',
+        'reconciliation_confirmed_at',
+        'reconciliation_confirmed_by',
         'created_by',
         'updated_by',
     ];
@@ -38,6 +40,7 @@ class CustomerPo extends Model
         return [
             'purchase_order_date' => 'date',
             'total_price' => 'decimal:2',
+            'reconciliation_confirmed_at' => 'datetime',
         ];
     }
 
@@ -59,11 +62,6 @@ class CustomerPo extends Model
     public function items(): HasMany
     {
         return $this->hasMany(CustomerPoItem::class)->orderBy('sort_order')->orderBy('id');
-    }
-
-    public function vendorOrders(): HasMany
-    {
-        return $this->hasMany(VendorOrder::class);
     }
 
     /**

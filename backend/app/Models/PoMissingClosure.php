@@ -2,29 +2,29 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\TracksActor;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
-class VendorOrderItem extends Model
+class PoMissingClosure extends Model
 {
+    use SoftDeletes, TracksActor;
+
     protected $fillable = [
-        'vendor_order_id',
+        'customer_po_id',
         'customer_po_item_id',
-        'ordered_qty',
-        'received_qty',
+        'closed_qty',
+        'remarks',
+        'created_by',
+        'updated_by',
     ];
 
     protected function casts(): array
     {
         return [
-            'ordered_qty' => 'decimal:2',
-            'received_qty' => 'decimal:2',
+            'closed_qty' => 'decimal:2',
         ];
-    }
-
-    public function vendorOrder(): BelongsTo
-    {
-        return $this->belongsTo(VendorOrder::class);
     }
 
     public function customerPoItem(): BelongsTo

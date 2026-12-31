@@ -60,8 +60,6 @@ class CustomerPoTest extends TestCase
             'end_customer_id' => $endCustomer->id,
             'project_id' => $project->id,
             'items' => [[
-                'category_id' => $product->category_id,
-                'subcategory_id' => $product->subcategory_id,
                 'product_type_id' => $product->id,
                 'active_passive' => 'active',
                 'description' => 'Access point supply',
@@ -84,6 +82,8 @@ class CustomerPoTest extends TestCase
         $this->assertArrayNotHasKey('price_with_gst', $created['items'][0]);
         $this->assertSame('active', $created['items'][0]['active_passive']);
         $this->assertSame('Access Point', $created['items'][0]['product_type']);
+        $this->assertSame($product->category_id, $created['items'][0]['category_id']);
+        $this->assertSame($product->subcategory_id, $created['items'][0]['subcategory_id']);
         $this->assertStringContainsString('CW9176', (string) $created['items'][0]['product']['name']);
 
         $this->getJson('/api/v1/customer-pos?search=PO-1001')
@@ -144,7 +144,7 @@ class CustomerPoTest extends TestCase
         $this->getJson('/api/v1/customer-pos/'.$created['id'])->assertNotFound();
     }
 
-    public function test_customer_po_rejects_a_product_from_another_subcategory(): void
+    public function test_customer_po_saves_category_and_subcategory_from_the_part_code(): void
     {
         $this->signIn($this->userWithRole('admin'));
         $product = $this->productType();
@@ -153,7 +153,7 @@ class CustomerPoTest extends TestCase
         $endCustomer = EndCustomer::query()->create(['name' => 'Plant', 'code' => 'PLANT', 'status' => 'active']);
         $project = Project::query()->create(['name' => 'Site P', 'code' => 'SP', 'status' => 'active']);
 
-        $this->postJson('/api/v1/customer-pos', [
+        $created = $this->postJson('/api/v1/customer-pos', [
             'purchase_order_number' => 'PO-2002',
             'purchase_order_date' => '2026-12-22',
             'customer_id' => $customer->id,
@@ -167,7 +167,11 @@ class CustomerPoTest extends TestCase
                 'qty' => 1,
                 'unit_price' => 10,
             ]],
-        ])->assertUnprocessable()->assertJsonValidationErrors(['items.0.product_type_id']);
+        ])->assertCreated()->json('data');
+
+        $this->assertSame($other->id, $created['items'][0]['product_type_id']);
+        $this->assertSame($other->category_id, $created['items'][0]['category_id']);
+        $this->assertSame($other->subcategory_id, $created['items'][0]['subcategory_id']);
     }
 
     public function test_viewer_can_list_customer_pos_but_cannot_create(): void

@@ -2,6 +2,7 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, LabelHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
 import { Link } from 'react-router-dom'
+import { FloatingPanel, isInsideFloatingPanel } from '@/components/floating-panel'
 import { formAlertMessage } from '@/lib/api'
 import { cn, focusAdjacentControl } from '@/lib/utils'
 
@@ -121,9 +122,9 @@ export function Field({
     <div
       data-field-error={error ? 'true' : undefined}
       className={cn(
-        wide && 'sm:col-span-2 lg:col-span-4',
+        wide && 'sm:col-span-2 xl:col-span-4',
         span === 2 && 'sm:col-span-2',
-        span === 3 && 'lg:col-span-3',
+        span === 3 && 'xl:col-span-3',
         error && '[&_input]:border-danger [&_input]:focus:border-danger [&_input]:focus:ring-danger/20 [&_button]:border-danger [&_select]:border-danger [&_textarea]:border-danger [&_[data-date-picker]]:border-danger [&_[data-date-picker]]:focus-within:border-danger [&_[data-date-picker]]:focus-within:ring-danger/20',
       )}
     >
@@ -241,7 +242,8 @@ export function ComboBox({
 
   useEffect(() => {
     function onPointer(event: MouseEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+      if (rootRef.current?.contains(event.target as Node) || isInsideFloatingPanel(event.target)) return
+      setOpen(false)
     }
     function onKey(event: KeyboardEvent) {
       if (event.key === 'Escape') setOpen(false)
@@ -284,8 +286,8 @@ export function ComboBox({
         <span className={selected || (allowCustom && value) ? 'truncate' : 'truncate text-muted'}>{loading ? 'Loading…' : selected?.name ?? (allowCustom && value ? value : placeholder)}</span>
         <span className="ml-2 shrink-0 text-muted" aria-hidden="true">▾</span>
       </button>
-      {open && (
-        <div data-tab-skip="" className="absolute z-30 mt-1 w-full min-w-[12rem] rounded-lg border border-line bg-card p-2 shadow-lg">
+      <FloatingPanel anchorRef={rootRef} open={open} minWidth={192} className="rounded-lg border border-line bg-card p-2 shadow-lg">
+        <div data-tab-skip="">
           <input
             ref={searchRef}
             value={query}
@@ -386,13 +388,13 @@ export function ComboBox({
             </button>
           )}
         </div>
-      )}
+      </FloatingPanel>
     </div>
   )
 }
 
 export function FormGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-4">{children}</div>
+  return <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2.5 sm:grid-cols-2 xl:grid-cols-4">{children}</div>
 }
 
 export function Note({ children, tone = 'neutral', role }: { children: ReactNode; tone?: 'neutral' | 'danger'; role?: string }) {

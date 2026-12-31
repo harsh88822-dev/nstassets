@@ -49,6 +49,14 @@ class AssetController extends Controller
             }
         }
 
+        if ($request->filled('ownership')) {
+            $query->where('ownership', $request->string('ownership')->toString());
+        }
+
+        if ($request->filled('usage_status')) {
+            $query->where('usage_status', $request->string('usage_status')->toString());
+        }
+
         $perPage = min(100, max(1, $request->integer('per_page', 15)));
 
         return AssetResource::collection(

@@ -7,10 +7,9 @@ use App\Models\Customer;
 use App\Models\CustomerPo;
 use App\Models\CustomerPoItem;
 use App\Models\EndCustomer;
+use App\Models\PoReceiptEntry;
 use App\Models\ProductType;
-use App\Models\Subcategory;
 use App\Models\User;
-use App\Models\VendorOrderItem;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -107,46 +106,45 @@ class CustomerPoService
         $payloadHasIds = collect($items)->contains(fn ($item) => ! empty($item['id']));
         $keptIds = [];
         $total = 0.0;
+        $qtyChanged = false;
 
         foreach (array_values($items) as $index => $item) {
             $product = ProductType::query()->find($item['product_type_id'] ?? null);
-            $subcategory = Subcategory::query()->find($item['subcategory_id'] ?? null);
             $current = $this->existingItem($existing, $item, $index, $keepingExisting, $payloadHasIds);
             $keepingProduct = $product && in_array((int) $product->id, $existingProductIds, true);
 
             if (! $product || ($product->status !== 'active' && ! $keepingProduct)) {
                 throw ValidationException::withMessages([
-                    "items.$index.product_type_id" => 'Choose an active product.',
+                    "items.$index.product_type_id" => 'Choose an active part code.',
                 ]);
             }
 
-            if ((int) $product->category_id !== (int) $item['category_id'] || (int) $product->subcategory_id !== (int) $item['subcategory_id']) {
+            if (! $product->category_id || ! $product->subcategory_id) {
                 throw ValidationException::withMessages([
-                    "items.$index.product_type_id" => 'Choose a product from the selected category and subcategory.',
-                ]);
-            }
-
-            if (! $subcategory || (int) $subcategory->category_id !== (int) $item['category_id']) {
-                throw ValidationException::withMessages([
-                    "items.$index.subcategory_id" => 'Choose a subcategory from the selected category.',
+                    "items.$index.product_type_id" => 'This part code is missing its category or subcategory.',
                 ]);
             }
 
             if ($current && (int) $current->product_type_id !== (int) $product->id && $this->lineIsLinked($current)) {
                 throw ValidationException::withMessages([
-                    "items.$index.product_type_id" => 'This product line already has a vendor order or saved assets, so the product cannot be changed.',
+                    "items.$index.product_type_id" => 'This line already has saved assets, so the part code cannot be changed.',
                 ]);
             }
 
             $qty = round((float) $item['qty'], 2);
+            if ($current && round((float) $current->qty, 2) !== $qty) {
+                $qtyChanged = true;
+            }
             $unitPrice = round((float) $item['unit_price'], 2);
             $lineTotal = round($qty * $unitPrice, 2);
             $payload = [
-                'category_id' => (int) $item['category_id'],
-                'subcategory_id' => (int) $item['subcategory_id'],
+                'category_id' => (int) $product->category_id,
+                'subcategory_id' => (int) $product->subcategory_id,
                 'product_type_id' => $product->id,
                 'active_passive' => $item['active_passive'],
-                'description' => $this->text($item['description'] ?? null),
+                'description' => array_key_exists('description', $item)
+                    ? $this->text($item['description'] ?? null)
+                    : $current?->description,
                 'qty' => $qty,
                 'unit_price' => $unitPrice,
                 'total_price' => $lineTotal,
@@ -169,9 +167,9 @@ class CustomerPoService
             if (in_array($line->id, $keptIds, true)) {
                 continue;
             }
-            if ($this->lineIsLinked($line)) {
+            if ($this->lineHasAssetActivity($line)) {
                 throw ValidationException::withMessages([
-                    'items' => 'A product line with a vendor order or saved assets cannot be removed.',
+                    'items' => 'A product line with saved assets or receipts cannot be removed.',
                 ]);
             }
             $line->delete();
@@ -180,6 +178,10 @@ class CustomerPoService
         $record->forceFill([
             'total_price' => round($total, 2),
         ])->save();
+
+        if ($qtyChanged) {
+            app(PoReconciliationService::class)->afterQuantityChange($record);
+        }
     }
 
     /**
@@ -212,8 +214,13 @@ class CustomerPoService
 
     private function lineIsLinked(CustomerPoItem $item): bool
     {
-        return VendorOrderItem::query()->where('customer_po_item_id', $item->id)->exists()
-            || Asset::query()->where('customer_po_item_id', $item->id)->exists();
+        return Asset::query()->where('customer_po_item_id', $item->id)->exists();
+    }
+
+    private function lineHasAssetActivity(CustomerPoItem $item): bool
+    {
+        return $this->lineIsLinked($item)
+            || PoReceiptEntry::query()->where('customer_po_item_id', $item->id)->exists();
     }
 
     /**

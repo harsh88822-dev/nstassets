@@ -356,12 +356,12 @@ export function UserFormPage() {
                   />
                 </Field>
                 {needsLocations && (
-                  <div className="sm:col-span-2 lg:col-span-4">
+                  <div className="sm:col-span-2 xl:col-span-4">
                     <AssignmentList label="Locations" options={locations} selected={locationIds} onToggle={(optionId) => toggleId(locationIds, optionId, setLocationIds)} error={fieldError(error, 'location_ids')} />
                   </div>
                 )}
                 {needsProjects && (
-                  <div className="sm:col-span-2 lg:col-span-4">
+                  <div className="sm:col-span-2 xl:col-span-4">
                     <AssignmentList label="Projects" options={projects} selected={projectIds} onToggle={(optionId) => toggleId(projectIds, optionId, setProjectIds)} error={fieldError(error, 'project_ids')} />
                   </div>
                 )}

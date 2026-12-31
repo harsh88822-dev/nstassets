@@ -37,7 +37,6 @@ type PartyOption = Option & {
   email?: string | null
   phone?: string | null
 }
-type SubOption = Option & { category_id: number }
 type ProductOption = Option & {
   category_id: number
   subcategory_id: number
@@ -50,13 +49,9 @@ type ProductOption = Option & {
 type Line = {
   key: string
   id?: number
-  category_id: string
-  subcategory_id: string
-  product_type_name: string
   product_type_id: string
   product_label: string
   active_passive: string
-  description: string
   qty: string
   unit_price: string
 }
@@ -157,13 +152,9 @@ function withCurrent<T extends Option>(options: T[], selected: string, name?: st
 function emptyLine(): Line {
   return {
     key: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    category_id: '',
-    subcategory_id: '',
-    product_type_name: '',
     product_type_id: '',
     product_label: '',
     active_passive: '',
-    description: '',
     qty: '1',
     unit_price: '',
   }
@@ -173,9 +164,10 @@ function money(value: number): string {
   return formatMoney(value, currencySymbol)
 }
 
-function productChoiceName(product: ProductOption): string {
-  const parts = [product.manufacturer?.name, product.name, product.model?.name].filter(Boolean)
-  return parts.length ? [...new Set(parts)].join(' · ') : product.name
+function partCodeLabel(product: ProductOption): string {
+  const code = product.model?.name?.trim() || product.name
+  const extras = [product.manufacturer?.name, product.name && product.name !== code ? product.name : null].filter(Boolean)
+  return extras.length ? `${code} · ${extras.join(' · ')}` : code
 }
 
 const activePassiveOptions = [
@@ -455,8 +447,6 @@ export function CustomerPoFormPage() {
   const customers = useDropdown<PartyOption>('/api/v1/customers?dropdown=1')
   const endCustomers = useDropdown<PartyOption>('/api/v1/end-customers?dropdown=1')
   const projects = useDropdown<Option>('/api/v1/projects?dropdown=1')
-  const categories = useDropdown<Option>('/api/v1/categories?dropdown=1')
-  const subcategories = useDropdown<SubOption>('/api/v1/subcategories?dropdown=1')
   const products = useDropdown<ProductOption>('/api/v1/product-types?dropdown=1')
 
   useEffect(() => {
@@ -484,13 +474,9 @@ export function CustomerPoFormPage() {
     setLines(item.items.length ? item.items.map((line) => ({
       key: `saved-${line.id}`,
       id: line.id,
-      category_id: String(line.category_id),
-      subcategory_id: String(line.subcategory_id),
-      product_type_name: line.product_type ?? '',
       product_type_id: String(line.product_type_id),
       product_label: line.product?.name ?? '',
       active_passive: line.active_passive ?? '',
-      description: line.description ?? '',
       qty: String(line.qty),
       unit_price: String(line.unit_price),
     })) : [emptyLine()])
@@ -517,12 +503,8 @@ export function CustomerPoFormPage() {
       'project_id',
     ]
     const lineFields = currentLines.flatMap((_, index) => [
-      `line-${index}-category`,
-      `line-${index}-subcategory`,
-      `line-${index}-type`,
-      `line-${index}-product`,
       `line-${index}-active_passive`,
-      `line-${index}-description`,
+      `line-${index}-part_code`,
       `line-${index}-qty`,
       `line-${index}-unit_price`,
     ])
@@ -617,11 +599,8 @@ export function CustomerPoFormPage() {
     if (endCustomerEmail.trim() && !validEmail(endCustomerEmail)) local.end_customer_email = 'Enter a valid email address.'
     if (!projectId) local.project_id = 'Select a project.'
     lines.forEach((line, index) => {
-      if (!line.category_id) local[`items.${index}.category_id`] = 'Select a category.'
-      if (!line.subcategory_id) local[`items.${index}.subcategory_id`] = 'Select a subcategory.'
-      if (!line.product_type_name) local[`items.${index}.product_type`] = 'Select a product type.'
-      if (!line.product_type_id) local[`items.${index}.product_type_id`] = 'Select a product.'
       if (line.active_passive !== 'active' && line.active_passive !== 'passive') local[`items.${index}.active_passive`] = 'Select Active or Passive.'
+      if (!line.product_type_id) local[`items.${index}.product_type_id`] = 'Select a part code.'
       const qty = finiteNumber(line.qty)
       if (qty === null || qty <= 0) local[`items.${index}.qty`] = line.qty.trim() && qty === null ? 'Enter a valid quantity.' : 'Enter a quantity greater than zero.'
       const unitPrice = finiteNumber(line.unit_price)
@@ -651,11 +630,8 @@ export function CustomerPoFormPage() {
       project_id: Number(projectId),
       items: lines.map((line) => ({
         ...(line.id ? { id: line.id } : {}),
-        category_id: Number(line.category_id),
-        subcategory_id: Number(line.subcategory_id),
         product_type_id: Number(line.product_type_id),
         active_passive: line.active_passive,
-        description: line.description.trim() || null,
         qty: Number(line.qty),
         unit_price: Number(line.unit_price),
       })),
@@ -744,12 +720,10 @@ export function CustomerPoFormPage() {
                   <table className="min-w-full text-left text-sm">
                     <thead className="text-xs tracking-wide text-muted uppercase">
                       <tr>
+                        <th className="px-2 py-2 font-medium">Active / Passive</th>
+                        <th className="px-2 py-2 font-medium">Part code</th>
                         <th className="px-2 py-2 font-medium">Category</th>
                         <th className="px-2 py-2 font-medium">Sub category</th>
-                        <th className="px-2 py-2 font-medium">Product type</th>
-                        <th className="px-2 py-2 font-medium">Product</th>
-                        <th className="px-2 py-2 font-medium">Active / Passive</th>
-                        <th className="px-2 py-2 font-medium">Description</th>
                         <th className="px-2 py-2 font-medium">Qty</th>
                         <th className="px-2 py-2 font-medium">Unit price</th>
                         <th className="px-2 py-2 font-medium">Total Price</th>
@@ -758,12 +732,10 @@ export function CustomerPoFormPage() {
                     <tbody>
                       {record.items.map((line) => (
                         <tr key={`${line.product_type_id}-${line.qty}-${line.unit_price}`} className="border-t border-line">
+                          <td className="px-2 py-2">{activePassiveLabel(line.active_passive)}</td>
+                          <td className="px-2 py-2">{line.product?.name ?? '—'}</td>
                           <td className="px-2 py-2">{line.category?.name ?? '—'}</td>
                           <td className="px-2 py-2">{line.subcategory?.name ?? '—'}</td>
-                          <td className="px-2 py-2">{line.product_type ?? '—'}</td>
-                          <td className="px-2 py-2">{line.product?.name ?? '—'}</td>
-                          <td className="px-2 py-2">{activePassiveLabel(line.active_passive)}</td>
-                          <td className="px-2 py-2">{line.description || '—'}</td>
                           <td className="px-2 py-2">{line.qty}</td>
                           <td className="px-2 py-2">{money(Number(line.unit_price))}</td>
                           <td className="px-2 py-2">{money(Number(line.total_price))}</td>
@@ -838,7 +810,7 @@ export function CustomerPoFormPage() {
                   <Input id="tender_no" value={tenderNo} disabled={!editable} onChange={(event) => setTenderNo(event.target.value)} />
                 </Field>
               </div>
-              <div className="sm:col-span-2 lg:col-span-4" data-po-field="tender_description">
+              <div className="sm:col-span-2 xl:col-span-4" data-po-field="tender_description">
                 <Field label="Tender description" htmlFor="tender_description" error={fieldError(error, 'tender_description')}>
                   <Textarea id="tender_description" rows={3} value={tenderDescription} disabled={!editable} onChange={(event) => setTenderDescription(event.target.value)} />
                 </Field>
@@ -920,25 +892,17 @@ export function CustomerPoFormPage() {
           </FormSection>
         </FormCard>
         <FormCard>
-          <FormSection title="Product lines" description="Tab through category, subcategory, product type, product, Active or Passive, description, quantity, and unit price. Choose the product after the product type. After the last unit price, Tab continues to Add line, Cancel, and Save.">
+          <FormSection title="Product lines" description="Choose Active or Passive, then search the part code. Category and subcategory are saved from that part. After the last unit price, Tab continues to Add line, Cancel, and Save.">
             <div className="space-y-3">
               {lines.map((line, index) => {
                 const amounts = lineTotal(line)
-                const lineSubs = subcategories.options.filter((option) => String(option.category_id) === line.category_id)
-                const lineTypeProducts = products.options.filter((option) => String(option.subcategory_id) === line.subcategory_id)
-                const lineTypes = [...new Set(lineTypeProducts.map((option) => option.name))].map((name) => ({ id: name, name }))
-                if (line.product_type_name && !lineTypes.some((option) => option.id === line.product_type_name)) {
-                  lineTypes.unshift({ id: line.product_type_name, name: line.product_type_name })
-                }
-                const lineProducts = lineTypeProducts
-                  .filter((option) => option.name === line.product_type_name)
-                  .map((option) => ({ ...option, name: productChoiceName(option) }))
+                const lineProducts = products.options.map((option) => ({ ...option, name: partCodeLabel(option) }))
                 if (line.product_type_id && !lineProducts.some((option) => String(option.id) === line.product_type_id) && line.product_label) {
                   lineProducts.unshift({
                     id: Number(line.product_type_id),
                     name: line.product_label,
-                    category_id: Number(line.category_id),
-                    subcategory_id: Number(line.subcategory_id),
+                    category_id: 0,
+                    subcategory_id: 0,
                   })
                 }
                 return (
@@ -949,134 +913,7 @@ export function CustomerPoFormPage() {
                         <Button type="button" variant="ghost" size="sm" onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}>Remove line</Button>
                       )}
                     </div>
-                    <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                      <div data-po-field={`line-${index}-category`}>
-                        <Field label="Category" htmlFor={`line-${index}-category`} required error={fieldError(error, `items.${index}.category_id`)}>
-                          <LookupCombo
-                            id={`line-${index}-category`}
-                            catalog="categories"
-                            required
-                            value={line.category_id}
-                            options={categories.options}
-                            loading={categories.loading}
-                            disabled={!editable}
-                            placeholder="Select a category"
-                            onChange={(value) => updateLine(index, { category_id: value, subcategory_id: '', product_type_name: '', product_type_id: '', product_label: '' })}
-                            onAdvance={() => advance(`line-${index}-category`)}
-                            onCreated={(created) => categories.remember({ id: created.id, name: created.name })}
-                          />
-                        </Field>
-                      </div>
-                      <div data-po-field={`line-${index}-subcategory`}>
-                        <Field label="Sub category" htmlFor={`line-${index}-subcategory`} required error={fieldError(error, `items.${index}.subcategory_id`)}>
-                          <LookupCombo
-                            id={`line-${index}-subcategory`}
-                            catalog="subcategories"
-                            required
-                            value={line.subcategory_id}
-                            options={lineSubs}
-                            loading={subcategories.loading}
-                            disabled={!editable || !line.category_id}
-                            createDefaults={{ category_id: line.category_id }}
-                            placeholder={line.category_id ? 'Select a subcategory' : 'Select a category first'}
-                            onChange={(value) => updateLine(index, { subcategory_id: value, product_type_name: '', product_type_id: '', product_label: '' })}
-                            onAdvance={() => advance(`line-${index}-subcategory`)}
-                            onCreated={(created) => subcategories.remember({ id: created.id, name: created.name, category_id: created.category_id ?? Number(line.category_id) })}
-                          />
-                        </Field>
-                      </div>
-                      <div data-po-field={`line-${index}-type`}>
-                        <Field label="Product type" htmlFor={`line-${index}-type`} required error={fieldError(error, `items.${index}.product_type`)}>
-                          <LookupCombo
-                            id={`line-${index}-type`}
-                            catalog="product-types"
-                            required
-                            value={line.product_type_name}
-                            options={lineTypes}
-                            loading={products.loading}
-                            disabled={!editable || !line.subcategory_id}
-                            createDefaults={{ category_id: line.category_id, subcategory_id: line.subcategory_id }}
-                            createLabel="Add product type"
-                            emptyLabel="No product types yet."
-                            placeholder={line.subcategory_id ? 'Select a product type' : 'Select a subcategory first'}
-                            onChange={(value) => {
-                              const selected = products.options.find((option) => String(option.id) === value)
-                              const typeName = selected?.name ?? value
-                              const matches = products.options.filter((option) => String(option.subcategory_id) === line.subcategory_id && option.name === typeName)
-                              const only = selected ?? (matches.length === 1 ? matches[0] : null)
-                              updateLine(index, {
-                                product_type_name: typeName,
-                                product_type_id: only ? String(only.id) : '',
-                                product_label: only ? productChoiceName(only) : '',
-                                description: line.description || only?.description || typeName || '',
-                              })
-                            }}
-                            onAdvance={() => advance(`line-${index}-type`)}
-                            onCreated={(created) => {
-                              const product = {
-                                id: created.id,
-                                name: created.name,
-                                category_id: created.category_id ?? Number(line.category_id),
-                                subcategory_id: created.subcategory_id ?? Number(line.subcategory_id),
-                                description: created.description,
-                                product_number: created.product_number,
-                                manufacturer: created.manufacturer,
-                                model: created.model,
-                              }
-                              products.remember(product)
-                              updateLine(index, {
-                                product_type_name: created.name,
-                                product_type_id: String(created.id),
-                                product_label: productChoiceName(product),
-                                description: line.description || created.description || created.name,
-                              })
-                            }}
-                          />
-                        </Field>
-                      </div>
-                      <div data-po-field={`line-${index}-product`}>
-                        <Field label="Product" htmlFor={`line-${index}-product`} required error={fieldError(error, `items.${index}.product_type_id`)}>
-                          <LookupCombo
-                            id={`line-${index}-product`}
-                            catalog="product-types"
-                            required
-                            value={line.product_type_id}
-                            options={lineProducts}
-                            loading={products.loading}
-                            disabled={!editable || !line.product_type_name}
-                            createDefaults={{ category_id: line.category_id, subcategory_id: line.subcategory_id, name: line.product_type_name }}
-                            placeholder={line.product_type_name ? 'Select a product' : 'Select a product type first'}
-                            onChange={(value) => {
-                              const product = products.options.find((option) => String(option.id) === value)
-                              updateLine(index, {
-                                product_type_id: value,
-                                product_label: product ? productChoiceName(product) : line.product_label,
-                                description: line.description || product?.description || product?.name || '',
-                              })
-                            }}
-                            onAdvance={() => advance(`line-${index}-product`)}
-                            onCreated={(created) => {
-                              const product = {
-                                id: created.id,
-                                name: created.name,
-                                category_id: created.category_id ?? Number(line.category_id),
-                                subcategory_id: created.subcategory_id ?? Number(line.subcategory_id),
-                                description: created.description,
-                                product_number: created.product_number,
-                                manufacturer: created.manufacturer,
-                                model: created.model,
-                              }
-                              products.remember(product)
-                              updateLine(index, {
-                                product_type_name: created.name,
-                                product_type_id: String(created.id),
-                                product_label: productChoiceName(product),
-                                description: line.description || created.description || created.name,
-                              })
-                            }}
-                          />
-                        </Field>
-                      </div>
+                    <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2.5 sm:grid-cols-2 xl:grid-cols-4">
                       <div data-po-field={`line-${index}-active_passive`}>
                         <Field label="Active / Passive" htmlFor={`line-${index}-active_passive`} required error={fieldError(error, `items.${index}.active_passive`)}>
                           <ComboBox
@@ -1092,9 +929,45 @@ export function CustomerPoFormPage() {
                           />
                         </Field>
                       </div>
-                      <div data-po-field={`line-${index}-description`}>
-                        <Field label="Description" htmlFor={`line-${index}-description`} error={fieldError(error, `items.${index}.description`)}>
-                          <Input id={`line-${index}-description`} value={line.description} disabled={!editable} onChange={(event) => updateLine(index, { description: event.target.value })} />
+                      <div data-po-field={`line-${index}-part_code`}>
+                        <Field label="Part code" htmlFor={`line-${index}-part_code`} required error={fieldError(error, `items.${index}.product_type_id`)}>
+                          <LookupCombo
+                            id={`line-${index}-part_code`}
+                            catalog="product-types"
+                            required
+                            value={line.product_type_id}
+                            options={lineProducts}
+                            loading={products.loading}
+                            disabled={!editable}
+                            createLabel="Add part code"
+                            emptyLabel="No part codes yet."
+                            placeholder="Search a part code"
+                            onChange={(value) => {
+                              const product = products.options.find((option) => String(option.id) === value)
+                              updateLine(index, {
+                                product_type_id: value,
+                                product_label: product ? partCodeLabel(product) : line.product_label,
+                              })
+                            }}
+                            onAdvance={() => advance(`line-${index}-part_code`)}
+                            onCreated={(created) => {
+                              const product = {
+                                id: created.id,
+                                name: created.name,
+                                category_id: created.category_id ?? 0,
+                                subcategory_id: created.subcategory_id ?? 0,
+                                description: created.description,
+                                product_number: created.product_number,
+                                manufacturer: created.manufacturer,
+                                model: created.model,
+                              }
+                              products.remember(product)
+                              updateLine(index, {
+                                product_type_id: String(created.id),
+                                product_label: partCodeLabel(product),
+                              })
+                            }}
+                          />
                         </Field>
                       </div>
                       <div data-po-field={`line-${index}-qty`}>

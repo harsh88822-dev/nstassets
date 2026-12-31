@@ -140,7 +140,9 @@ export function QuickAddDialog({
     customer_id: defaults?.customer_id ?? '',
     project_id: defaults?.project_id ?? '',
     manufacturer_id: '',
-    model: catalog === 'product-types' && defaults?.name && initialName && initialName !== defaults.name ? initialName : '',
+    model: catalog === 'product-types'
+      ? (defaults?.model || (defaults?.name ? (initialName && initialName !== defaults.name ? initialName : '') : initialName) || '')
+      : '',
     contact_person: '',
     email: '',
     phone: '',
@@ -420,9 +422,11 @@ export function QuickAddDialog({
                   />
                 </Field>
               )}
-              <Field label="Name" htmlFor="quick-name" required error={fieldError(error, 'name')}>
-                <Input id="quick-name" value={values.name} autoFocus onChange={(event) => change('name', event.target.value)} />
-              </Field>
+              {catalog !== 'product-types' && (
+                <Field label="Name" htmlFor="quick-name" required error={fieldError(error, 'name')}>
+                  <Input id="quick-name" value={values.name} autoFocus onChange={(event) => change('name', event.target.value)} />
+                </Field>
+              )}
               {catalog === 'projects' && (
                 <Field label="Code" htmlFor="quick-code" required error={fieldError(error, 'code')}>
                   <Input id="quick-code" value={values.code} onChange={(event) => change('code', event.target.value)} />
@@ -536,7 +540,7 @@ function quickAddErrors(catalog: QuickCatalog, values: Record<string, string>): 
     local.category_id = 'Select a category.'
   }
   if (catalog === 'product-types' && !values.subcategory_id) local.subcategory_id = 'Select a subcategory.'
-  if (!values.name.trim()) local.name = 'Enter a name.'
+  if (catalog !== 'product-types' && !values.name.trim()) local.name = 'Enter a name.'
   if (catalog === 'projects' && !values.code.trim()) {
     local.code = 'Enter a code.'
   }
@@ -574,7 +578,7 @@ function payloadFor(catalog: QuickCatalog, values: Record<string, string>): Reco
   }
   if (catalog === 'product-types') {
     return {
-      name: values.name.trim(),
+      name: values.name.trim() || null,
       category_id: Number(values.category_id),
       subcategory_id: Number(values.subcategory_id),
       manufacturer_id: Number(values.manufacturer_id),

@@ -1,6 +1,7 @@
 import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
+import { FloatingPanel, isInsideFloatingPanel } from '@/components/floating-panel'
 import { cn, focusAdjacentControl, formatDateInput, parseDisplayDate, todayIsoDate } from '@/lib/utils'
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
@@ -65,7 +66,8 @@ export function DatePicker({
 
   useEffect(() => {
     function onPointer(event: MouseEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+      if (rootRef.current?.contains(event.target as Node) || isInsideFloatingPanel(event.target)) return
+      setOpen(false)
     }
     function onKey(event: globalThis.KeyboardEvent) {
       if (event.key === 'Escape') setOpen(false)
@@ -183,6 +185,7 @@ export function DatePicker({
           ref={inputRef}
           id={id}
           type="text"
+          size={10}
           inputMode="numeric"
           autoComplete="off"
           spellCheck={false}
@@ -234,13 +237,17 @@ export function DatePicker({
         </button>
       </div>
 
-      {open && !disabled && (
+      <FloatingPanel
+        anchorRef={rootRef}
+        open={open && !disabled}
+        width={320}
+        className="rounded-xl border border-line bg-card p-3 shadow-lg"
+      >
         <div
           id={listId}
           role="dialog"
           aria-label="Choose date"
           data-tab-skip=""
-          className="absolute z-40 mt-2 w-[20rem] rounded-xl border border-line bg-card p-3 shadow-lg"
         >
           <div className="mb-3 flex items-center gap-1.5">
             <button
@@ -356,7 +363,7 @@ export function DatePicker({
             </button>
           </div>
         </div>
-      )}
+      </FloatingPanel>
     </div>
   )
 }
