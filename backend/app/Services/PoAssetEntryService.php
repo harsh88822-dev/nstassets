@@ -236,7 +236,7 @@ class PoAssetEntryService
 
         foreach ($clean as $row) {
             $existing = $this->existingAsset($po, $row);
-            if ($existing || $this->rowEmpty($row)) {
+            if ($existing) {
                 continue;
             }
 
@@ -248,6 +248,9 @@ class PoAssetEntryService
                 continue;
             }
             $activePassive = $item?->active_passive ?: ($row['active_passive'] ?? ($item ? null : 'active'));
+            if (! $this->rowStarted($row, $activePassive)) {
+                continue;
+            }
             $fieldErrors = $this->rowErrors($row, $activePassive);
             if ($fieldErrors !== []) {
                 $errors = [...$errors, ...$fieldErrors];
@@ -286,10 +289,6 @@ class PoAssetEntryService
                 'usage_status' => 'installed',
             ])->save();
             $created++;
-        }
-
-        if ($errors !== [] && $created === 0) {
-            throw ValidationException::withMessages($errors);
         }
 
         $remaining = array_values(array_filter($clean, function (array $row) use ($po): bool {
@@ -394,13 +393,13 @@ class PoAssetEntryService
     /**
      * @param  array<string, mixed>  $row
      */
-    private function rowEmpty(array $row): bool
+    private function rowStarted(array $row, mixed $activePassive): bool
     {
-        return $row['location_id'] === null
-            && $row['serial_number'] === null
-            && $row['mac_address'] === null
-            && $row['warranty_start'] === null
-            && $row['warranty_end'] === null;
+        if ($row['serial_number'] !== null || $row['mac_address'] !== null || $row['warranty_start'] !== null || $row['warranty_end'] !== null) {
+            return true;
+        }
+
+        return $activePassive === 'passive' && $row['location_id'] !== null;
     }
 
     /**

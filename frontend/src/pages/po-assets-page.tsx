@@ -295,22 +295,40 @@ export function PoAssetsPage() {
     }
   }, [poId])
 
-  async function saveDraft(showToast = false): Promise<boolean> {
+  async function saveDraft(showToast = false, keepalive = false): Promise<boolean> {
     const currentPo = poRef.current
     if (!currentPo || !dirty.current) return true
     setSavingDraft(true)
     try {
+      const body = JSON.stringify({ rows: payloadRows(rowsRef.current) })
+      if (keepalive) {
+        const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)
+        const response = await fetch(apiUrl(`/api/v1/po-assets/${currentPo}/draft`), {
+          method: 'PUT',
+          credentials: 'include',
+          keepalive: true,
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...(token ? { 'X-XSRF-TOKEN': decodeURIComponent(token[1]) } : {}),
+          },
+          body,
+        })
+        if (!response.ok) throw new Error('Draft failed')
+        dirty.current = false
+        return true
+      }
       await ensureCsrf()
       const response = await api<{ data: { draft_saved_at: string | null } }>(`/api/v1/po-assets/${currentPo}/draft`, {
         method: 'PUT',
-        body: JSON.stringify({ rows: payloadRows(rowsRef.current) }),
+        body,
       })
       dirty.current = false
       setDraftSavedAt(response.data.draft_saved_at)
       if (showToast) toast.success('Draft saved.')
       return true
     } catch {
-      toast.error('Draft could not be saved.')
+      if (!keepalive) toast.error('Draft could not be saved.')
       return false
     } finally {
       setSavingDraft(false)
@@ -339,10 +357,10 @@ export function PoAssetsPage() {
 
   useEffect(() => {
     function flush() {
-      if (document.visibilityState === 'hidden') void saveDraft()
+      if (document.visibilityState === 'hidden') void saveDraft(false, true)
     }
     function leave() {
-      void saveDraft()
+      void saveDraft(false, true)
     }
     document.addEventListener('visibilitychange', flush)
     window.addEventListener('pagehide', leave)
@@ -445,6 +463,7 @@ export function PoAssetsPage() {
     setPending(true)
     setError(null)
     try {
+      if (!(await saveDraft())) return
       await ensureCsrf()
       const response = await api<{ data: { created: number; errors: Record<string, string>; sheet: Sheet } }>(`/api/v1/po-assets/${poId}`, {
         method: 'POST',
@@ -457,9 +476,9 @@ export function PoAssetsPage() {
       const errorPage = pageForErrors(response.data.errors ?? {}, response.data.sheet.rows.map(toDraft))
       if (errorPage) setPage(errorPage)
       if (response.data.created > 0) {
-        toast.success(`${response.data.created} asset${response.data.created === 1 ? '' : 's'} saved.`)
+        toast.success(`${response.data.created} asset${response.data.created === 1 ? '' : 's'} saved. Unfinished rows stay in the draft.`)
       } else {
-        toast.message('No complete rows were ready to save. The draft is kept.')
+        toast.message('No complete rows were ready to save. The entered units are kept in the draft.')
       }
       if (Object.keys(response.data.errors ?? {}).length) {
         setError(new ApiError(422, 'Some rows still need details.', Object.fromEntries(
@@ -938,7 +957,10 @@ export function PoAssetsPage() {
               <Button type="button" variant="secondary" size="sm" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>Next</Button>
             </div>
           )}
-          <div className="flex justify-end">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={pending || savingDraft || rows.every((row) => row.saved)} onClick={() => void saveDraft(true)}>
+              {savingDraft ? 'Saving draft…' : 'Save draft'}
+            </Button>
             <Button type="button" disabled={pending || rows.every((row) => row.saved)} onClick={() => void saveAssets()}>
               {pending ? 'Saving…' : 'Save assets'}
             </Button>

@@ -124,6 +124,87 @@ class PoAssetEntryTest extends TestCase
         $this->assertEquals(2, $this->getJson('/api/v1/customer-pos/'.$po['id'])->json('data.items.0.qty'));
     }
 
+    public function test_partial_serial_entry_is_kept_so_the_same_po_can_be_continued(): void
+    {
+        $this->signIn($this->userWithRole('admin'));
+        [$po, $item, $location] = $this->order(3);
+
+        $saved = $this->postJson('/api/v1/po-assets/'.$po['id'], [
+            'rows' => [
+                [
+                    'customer_po_item_id' => $item,
+                    'unit_index' => 1,
+                    'location_id' => $location->id,
+                    'serial_number' => 'SN-PART-1',
+                ],
+                [
+                    'customer_po_item_id' => $item,
+                    'unit_index' => 2,
+                    'location_id' => $location->id,
+                    'serial_number' => 'SN-PART-2',
+                ],
+                [
+                    'customer_po_item_id' => $item,
+                    'unit_index' => 3,
+                    'location_id' => $location->id,
+                ],
+            ],
+        ])->assertCreated()->json('data');
+
+        $this->assertSame(2, $saved['created']);
+        $this->assertSame([], $saved['errors']);
+        $this->assertTrue($saved['sheet']['rows'][0]['saved']);
+        $this->assertTrue($saved['sheet']['rows'][1]['saved']);
+        $this->assertFalse($saved['sheet']['rows'][2]['saved']);
+
+        $reopened = $this->getJson('/api/v1/po-assets/'.$po['id'])->assertOk()->json('data');
+        $this->assertSame('SN-PART-1', $reopened['rows'][0]['serial_number']);
+        $this->assertSame('SN-PART-2', $reopened['rows'][1]['serial_number']);
+        $this->assertNull($reopened['rows'][2]['serial_number']);
+        $this->assertSame($location->id, $reopened['rows'][2]['location_id']);
+
+        $continued = $this->postJson('/api/v1/po-assets/'.$po['id'], [
+            'rows' => [[
+                'customer_po_item_id' => $item,
+                'unit_index' => 3,
+                'location_id' => $location->id,
+                'serial_number' => 'SN-PART-3',
+            ]],
+        ])->assertCreated()->json('data');
+        $this->assertSame(1, $continued['created']);
+        $this->assertSame(3, Asset::query()->where('customer_po_id', $po['id'])->count());
+    }
+
+    public function test_incomplete_serial_rows_stay_in_the_draft_when_save_stops_early(): void
+    {
+        $this->signIn($this->userWithRole('admin'));
+        [$po, $item, $location] = $this->order(3);
+
+        $saved = $this->postJson('/api/v1/po-assets/'.$po['id'], [
+            'rows' => [
+                [
+                    'customer_po_item_id' => $item,
+                    'unit_index' => 1,
+                    'serial_number' => 'SN-DRAFT-KEEP',
+                ],
+                [
+                    'customer_po_item_id' => $item,
+                    'unit_index' => 2,
+                    'location_id' => $location->id,
+                ],
+            ],
+        ])->assertCreated()->json('data');
+
+        $this->assertSame(0, $saved['created']);
+        $this->assertSame('Select a location.', $saved['errors']['rows.'.$item.'.1.location_id']);
+        $this->assertArrayNotHasKey('rows.'.$item.'.2.serial_number', $saved['errors']);
+
+        $reopened = $this->getJson('/api/v1/po-assets/'.$po['id'])->assertOk()->json('data.rows');
+        $this->assertSame('SN-DRAFT-KEEP', $reopened[0]['serial_number']);
+        $this->assertFalse($reopened[0]['saved']);
+        $this->assertSame($location->id, $reopened[1]['location_id']);
+    }
+
     public function test_excel_lists_every_unit_and_upload_fills_the_draft(): void
     {
         $this->signIn($this->userWithRole('admin'));
