@@ -29,6 +29,7 @@ class PoReconciliationService
             'customer',
             'endCustomer',
         ]);
+        $this->consolidateReceipts($po);
 
         $receipts = PoReceiptEntry::query()
             ->where('customer_po_id', $po->id)
@@ -243,26 +244,31 @@ class PoReconciliationService
             $item = $this->resolveItem($locked, $data);
             $product = $item?->productType ?? ProductType::query()->findOrFail((int) $data['product_type_id']);
 
-            $qty = $this->positiveQty($data['received_qty'] ?? null);
-            if ($item) {
-                $existing = (float) PoReceiptEntry::query()
-                    ->where('customer_po_id', $locked->id)
-                    ->where('customer_po_item_id', $item->id)
-                    ->sum('received_qty');
-                $this->assertReceiptTotal($locked, $item->id, $existing + $qty, 0);
-            }
+            $qty = $this->receiptQty($data['received_qty'] ?? null);
+            $existing = $this->lineReceipts($locked, $item?->id, $item ? null : $product->id);
+            $this->assertReceiptTotal($locked, $item?->id, $qty, 0, $item ? null : $product->id);
 
-            PoReceiptEntry::query()->create([
-                'customer_po_id' => $locked->id,
-                'customer_po_item_id' => $item?->id,
-                'product_type_id' => $product->id,
-                'category_id' => $item?->category_id ?? $product->category_id,
-                'subcategory_id' => $item?->subcategory_id ?? $product->subcategory_id,
-                'received_qty' => $qty,
-                'remarks' => $this->text($data['remarks'] ?? null),
-                'created_by' => $user->id,
-                'updated_by' => $user->id,
-            ]);
+            if ($existing->isNotEmpty()) {
+                $entry = $existing->first();
+                $entry->fill([
+                    'received_qty' => $qty,
+                    'remarks' => array_key_exists('remarks', $data) ? $this->text($data['remarks']) : $entry->remarks,
+                    'updated_by' => $user->id,
+                ])->save();
+                $this->deleteReceipts($existing->slice(1));
+            } else {
+                PoReceiptEntry::query()->create([
+                    'customer_po_id' => $locked->id,
+                    'customer_po_item_id' => $item?->id,
+                    'product_type_id' => $product->id,
+                    'category_id' => $item?->category_id ?? $product->category_id,
+                    'subcategory_id' => $item?->subcategory_id ?? $product->subcategory_id,
+                    'received_qty' => $qty,
+                    'remarks' => $this->text($data['remarks'] ?? null),
+                    'created_by' => $user->id,
+                    'updated_by' => $user->id,
+                ]);
+            }
 
             $this->reopen($locked);
             $this->clampClosure($locked, $item);
@@ -282,14 +288,15 @@ class PoReconciliationService
             $locked = CustomerPo::query()->whereKey($po->id)->lockForUpdate()->firstOrFail();
             $original = $this->originalQuantities($locked);
             $entry = PoReceiptEntry::query()->where('customer_po_id', $locked->id)->whereKey($entry->id)->lockForUpdate()->firstOrFail();
-            $nextQty = $this->positiveQty($data['received_qty'] ?? $entry->received_qty);
-            $this->assertReceiptTotal($locked, $entry->customer_po_item_id, $nextQty, $entry->id, $entry->product_type_id);
+            $nextQty = $this->receiptQty($data['received_qty'] ?? $entry->received_qty);
+            $this->assertReceiptTotal($locked, $entry->customer_po_item_id, $nextQty, 0, $entry->customer_po_item_id ? null : $entry->product_type_id);
 
             $entry->fill([
                 'received_qty' => $nextQty,
                 'remarks' => array_key_exists('remarks', $data) ? $this->text($data['remarks']) : $entry->remarks,
                 'updated_by' => $user->id,
             ])->save();
+            $this->deleteReceipts($this->lineReceipts($locked, $entry->customer_po_item_id, $entry->customer_po_item_id ? null : $entry->product_type_id)->where('id', '!=', $entry->id));
 
             $this->reopen($locked);
             $this->clampClosure($locked, $entry->customerPoItem);
@@ -308,9 +315,9 @@ class PoReconciliationService
             $locked = CustomerPo::query()->whereKey($po->id)->lockForUpdate()->firstOrFail();
             $original = $this->originalQuantities($locked);
             $entry = PoReceiptEntry::query()->where('customer_po_id', $locked->id)->whereKey($entry->id)->lockForUpdate()->firstOrFail();
-            $this->assertReceiptTotal($locked, $entry->customer_po_item_id, 0, $entry->id, $entry->product_type_id);
+            $this->assertReceiptTotal($locked, $entry->customer_po_item_id, 0, 0, $entry->customer_po_item_id ? null : $entry->product_type_id);
             $item = $entry->customerPoItem;
-            $entry->delete();
+            $this->deleteReceipts($this->lineReceipts($locked, $entry->customer_po_item_id, $entry->customer_po_item_id ? null : $entry->product_type_id));
             $this->reopen($locked);
             $this->clampClosure($locked, $item);
             $this->assertOriginalQuantities($locked, $original);
@@ -622,6 +629,66 @@ class PoReconciliationService
             'reconciliation_confirmed_at' => null,
             'reconciliation_confirmed_by' => null,
         ])->save();
+    }
+
+    private function consolidateReceipts(CustomerPo $po): void
+    {
+        $groups = PoReceiptEntry::query()
+            ->where('customer_po_id', $po->id)
+            ->orderBy('id')
+            ->get()
+            ->groupBy(fn (PoReceiptEntry $entry) => $entry->customer_po_item_id
+                ? 'item:'.$entry->customer_po_item_id
+                : 'extra:'.$entry->product_type_id);
+
+        foreach ($groups as $rows) {
+            if ($rows->count() < 2) {
+                continue;
+            }
+
+            $keep = $rows->first();
+            $remarks = $rows->pluck('remarks')->filter()->unique()->implode(' · ');
+            $keep->fill([
+                'received_qty' => $this->qty((float) $rows->sum(fn (PoReceiptEntry $entry) => (float) $entry->received_qty)),
+                'remarks' => $remarks !== '' ? $remarks : $keep->remarks,
+            ])->save();
+            $this->deleteReceipts($rows->slice(1));
+        }
+    }
+
+    /**
+     * @return \Illuminate\Support\Collection<int, PoReceiptEntry>
+     */
+    private function lineReceipts(CustomerPo $po, ?int $itemId, ?int $productTypeId)
+    {
+        return PoReceiptEntry::query()
+            ->where('customer_po_id', $po->id)
+            ->when($itemId, fn ($query) => $query->where('customer_po_item_id', $itemId))
+            ->when(! $itemId, fn ($query) => $query->whereNull('customer_po_item_id')->where('product_type_id', $productTypeId))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, PoReceiptEntry>  $entries
+     */
+    private function deleteReceipts($entries): void
+    {
+        foreach ($entries as $entry) {
+            $entry->delete();
+        }
+    }
+
+    private function receiptQty(mixed $value): float
+    {
+        if (! is_numeric($value) || (float) $value < 0) {
+            throw ValidationException::withMessages([
+                'received_qty' => 'Enter a quantity of zero or more.',
+            ]);
+        }
+
+        return $this->qty((float) $value);
     }
 
     private function positiveQty(mixed $value): float

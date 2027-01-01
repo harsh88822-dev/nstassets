@@ -113,6 +113,10 @@ export function PoReconciliationPanel({
   const itemOptions = reconciliation.lines
     .filter((line) => line.customer_po_item_id)
     .map((line) => ({ id: line.customer_po_item_id as number, name: line.model || line.item_name }))
+  const selectedLine = reconciliation.lines.find((line) => (
+    itemId ? String(line.customer_po_item_id) === itemId : productId ? !line.customer_po_item_id && String(line.product_type_id) === productId : false
+  ))
+  const updatingExisting = Boolean(editing || selectedLine?.receipts.length)
 
   async function refresh(next: Reconciliation) {
     onChange(next)
@@ -142,7 +146,7 @@ export function PoReconciliationPanel({
       setRemarks('')
       setEditing(null)
       await refresh(response.data)
-      toast.success(editing ? 'Received quantity updated.' : 'Received quantity added.')
+      toast.success(updatingExisting ? 'Received quantity updated.' : 'Received quantity added.')
     } catch (caught) {
       setError(caught)
       reportFormError(caught, 'The received quantity could not be saved.')
@@ -240,7 +244,7 @@ export function PoReconciliationPanel({
               <ComboBox id="receipt_product" value={productId} options={products} disabled={Boolean(editing) || Boolean(itemId)} placeholder="Optional extra part code" onChange={setProductId} />
             </Field>
             <Field label="Received quantity" htmlFor="receipt_qty" required>
-              <Input id="receipt_qty" type="number" min="0.01" step="0.01" value={receivedQty} onChange={(event) => setReceivedQty(event.target.value)} />
+              <Input id="receipt_qty" type="number" min="0" step="0.01" value={receivedQty} onChange={(event) => setReceivedQty(event.target.value)} />
             </Field>
             <Field label="Remarks" htmlFor="receipt_remarks">
               <Input id="receipt_remarks" value={remarks} onChange={(event) => setRemarks(event.target.value)} />
@@ -248,7 +252,7 @@ export function PoReconciliationPanel({
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button type="button" disabled={pending || !receivedQty || (!editing && !itemId && !productId)} onClick={() => void saveReceipt()}>
-              {editing ? 'Update quantity' : 'Add received quantity'}
+              {updatingExisting ? 'Update quantity' : 'Add received quantity'}
             </Button>
             {editing && <Button type="button" variant="secondary" onClick={() => { setEditing(null); setReceivedQty(''); setRemarks('') }}>Cancel edit</Button>}
           </div>
@@ -288,21 +292,22 @@ export function PoReconciliationPanel({
                 <td className="px-2 py-2">{line.remarks || '—'}</td>
                 <td className="px-2 py-2">
                   <div className="flex flex-col gap-1">
-                    {line.receipts.map((receipt) => (
-                      <div key={receipt.id} className="flex flex-wrap gap-1">
+                    {line.receipts[0] && (
+                      <div className="flex flex-wrap gap-1">
                         {can('po-assets.edit') && (
                           <Button type="button" size="sm" variant="secondary" onClick={() => {
-                            setEditing(receipt)
-                            setItemId(receipt.customer_po_item_id ? String(receipt.customer_po_item_id) : '')
-                            setReceivedQty(String(receipt.received_qty))
-                            setRemarks(receipt.remarks ?? '')
-                          }}>Edit {qty(receipt.received_qty)}</Button>
+                            setEditing(line.receipts[0])
+                            setItemId(line.customer_po_item_id ? String(line.customer_po_item_id) : '')
+                            setProductId(line.customer_po_item_id ? '' : String(line.product_type_id))
+                            setReceivedQty(String(line.received_qty))
+                            setRemarks(line.receipts[0].remarks ?? '')
+                          }}>Edit</Button>
                         )}
                         {can('po-assets.delete') && (
-                          <Button type="button" size="sm" variant="secondary" onClick={() => setDeleting(receipt)}>Delete</Button>
+                          <Button type="button" size="sm" variant="secondary" onClick={() => setDeleting({ ...line.receipts[0], received_qty: line.received_qty })}>Delete</Button>
                         )}
                       </div>
-                    ))}
+                    )}
                     {can('po-assets.edit') && line.open_missing_qty > 0 && line.customer_po_item_id && (
                       <Button type="button" size="sm" variant="secondary" onClick={() => setClosing(line)}>Close missing</Button>
                     )}

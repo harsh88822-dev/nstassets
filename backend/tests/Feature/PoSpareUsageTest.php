@@ -303,8 +303,8 @@ class PoSpareUsageTest extends TestCase
 
         $this->postJson('/api/v1/po-assets/'.$newPo['id'].'/receipts', [
             'customer_po_item_id' => $newItem,
-            'received_qty' => 1,
-        ])->assertCreated();
+            'received_qty' => 2,
+        ])->assertOk();
 
         $sheet = $this->getJson('/api/v1/po-assets/'.$newPo['id'])->assertOk()->json('data');
         $this->assertCount(2, $sheet['rows']);

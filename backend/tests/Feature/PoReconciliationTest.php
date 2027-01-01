@@ -6,6 +6,7 @@ use App\Models\Asset;
 use App\Models\Category;
 use App\Models\Customer;
 use App\Models\CustomerPoItem;
+use App\Models\PoReceiptEntry;
 use App\Models\EndCustomer;
 use App\Models\Location;
 use App\Models\Manufacturer;
@@ -191,20 +192,53 @@ class PoReconciliationTest extends TestCase
         $this->assertEquals(15, CustomerPoItem::query()->findOrFail($item)->qty);
     }
 
-    public function test_received_quantity_cannot_be_zero_or_negative(): void
+    public function test_received_quantity_can_be_zero_but_not_negative(): void
     {
         $this->signIn($this->userWithRole('admin'));
         [$po, $item] = $this->order(15);
 
-        $this->postJson('/api/v1/po-assets/'.$po['id'].'/receipts', [
+        $created = $this->postJson('/api/v1/po-assets/'.$po['id'].'/receipts', [
             'customer_po_item_id' => $item,
             'received_qty' => 0,
-        ])->assertUnprocessable();
+        ])->assertCreated()->json('data');
+
+        $this->assertEquals(0, $created['lines'][0]['received_qty']);
+        $this->assertEquals(15, $created['lines'][0]['missing_qty']);
+        $this->assertEquals(15, CustomerPoItem::query()->findOrFail($item)->qty);
+        $this->assertCount(0, $this->getJson('/api/v1/po-assets/'.$po['id'])->assertOk()->json('data.rows'));
+
+        $receiptId = $created['lines'][0]['receipts'][0]['id'];
+        $this->putJson('/api/v1/po-assets/'.$po['id'].'/receipts/'.$receiptId, [
+            'received_qty' => 0,
+        ])->assertOk()->assertJsonPath('data.lines.0.received_qty', 0);
 
         $this->postJson('/api/v1/po-assets/'.$po['id'].'/receipts', [
             'customer_po_item_id' => $item,
             'received_qty' => -2,
         ])->assertUnprocessable();
+    }
+
+    public function test_saving_received_quantity_again_updates_the_same_line(): void
+    {
+        $this->signIn($this->userWithRole('admin'));
+        [$po, $item] = $this->order(2);
+
+        $this->postJson('/api/v1/po-assets/'.$po['id'].'/receipts', [
+            'customer_po_item_id' => $item,
+            'received_qty' => 2,
+        ])->assertCreated();
+
+        $updated = $this->postJson('/api/v1/po-assets/'.$po['id'].'/receipts', [
+            'customer_po_item_id' => $item,
+            'received_qty' => 4,
+        ])->assertOk()->json('data');
+
+        $this->assertEquals(4, $updated['lines'][0]['received_qty']);
+        $this->assertCount(1, $updated['lines'][0]['receipts']);
+        $this->assertEquals(4, $updated['lines'][0]['receipts'][0]['received_qty']);
+        $this->assertEquals(2, $updated['lines'][0]['additional_qty']);
+        $this->assertEquals(2, CustomerPoItem::query()->findOrFail($item)->qty);
+        $this->assertSame(1, PoReceiptEntry::query()->where('customer_po_item_id', $item)->count());
     }
 
     public function test_reconciliation_requires_missing_quantity_to_be_closed(): void
@@ -232,7 +266,7 @@ class PoReconciliationTest extends TestCase
         $reopened = $this->postJson('/api/v1/po-assets/'.$po['id'].'/receipts', [
             'customer_po_item_id' => $item,
             'received_qty' => 1,
-        ])->assertCreated()->json('data');
+        ])->assertOk()->json('data');
         $this->assertNotSame('reconciled', $reopened['status']);
     }
 

@@ -31,34 +31,42 @@ class PoReconciliationController extends Controller
         $validated = $request->validate([
             'customer_po_item_id' => ['nullable', 'integer'],
             'product_type_id' => ['nullable', 'integer', 'exists:product_types,id'],
-            'received_qty' => ['required', 'numeric', 'gt:0'],
+            'received_qty' => ['required', 'numeric', 'gte:0'],
             'remarks' => ['nullable', 'string', 'max:2000'],
         ], [
             'received_qty.required' => 'Enter the received quantity.',
-            'received_qty.gt' => 'Received quantity must be greater than zero.',
+            'received_qty.gte' => 'Received quantity cannot be negative.',
         ]);
 
         /** @var User $user */
         $user = $request->user();
         $po = $this->find($request, $customerPo);
+        $existing = PoReceiptEntry::query()
+            ->where('customer_po_id', $po->id)
+            ->when(
+                ! empty($validated['customer_po_item_id']),
+                fn ($query) => $query->where('customer_po_item_id', $validated['customer_po_item_id']),
+                fn ($query) => $query->whereNull('customer_po_item_id')->where('product_type_id', $validated['product_type_id'] ?? 0),
+            )
+            ->exists();
         $this->reconciliation->addReceipt($po, $validated, $user);
         $this->spares->releaseExcess($user, $po);
         $summary = $this->reconciliation->summary($po->fresh());
-        $this->activity->log('created', 'po-assets', $po->id, null, [
+        $this->activity->log($existing ? 'updated' : 'created', 'po-assets', $po->id, null, [
             'received_qty' => $validated['received_qty'],
             'customer_po_item_id' => $validated['customer_po_item_id'] ?? null,
         ]);
 
-        return response()->json(['data' => $summary], 201);
+        return response()->json(['data' => $summary], $existing ? 200 : 201);
     }
 
     public function update(Request $request, int $customerPo, int $receipt): JsonResponse
     {
         $validated = $request->validate([
-            'received_qty' => ['required', 'numeric', 'gt:0'],
+            'received_qty' => ['required', 'numeric', 'gte:0'],
             'remarks' => ['nullable', 'string', 'max:2000'],
         ], [
-            'received_qty.gt' => 'Received quantity must be greater than zero.',
+            'received_qty.gte' => 'Received quantity cannot be negative.',
         ]);
 
         /** @var User $user */
